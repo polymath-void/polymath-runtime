@@ -28,6 +28,12 @@ mkdir -p "$STATE/root" "$STATE/state" /run/containerd
 # bridge conflist on first bridge use anyway).
 mkdir -p "$PROJECT/state/nerdctl" "$PROJECT/state/cni/net.d" /opt/cni/bin
 for p in "$RUNTIME/cni/bin/"*; do ln -sf "$p" "/opt/cni/bin/$(basename "$p")"; done
+# FIX (2026-12-27): /opt/engine must also be recreated at every engine
+# start — /opt is overlay (wiped on reboot). The install-fix agent made
+# this symlink by hand (2026-12-26 19:11); it dies on the next restart
+# unless start-engine.sh owns it. The dashboard/prun resolve engine
+# binaries through it.
+ln -sfn "$RUNTIME" /opt/engine
 if [ ! -f "$PROJECT/state/cni/net.d/nerdctl-bridge.conflist" ] && [ -f /etc/cni/net.d/nerdctl-bridge.conflist ]; then
     cp /etc/cni/net.d/nerdctl-bridge.conflist "$PROJECT/state/cni/net.d/"
 fi
@@ -35,8 +41,9 @@ fi
 if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
     echo "containerd already running (pid $(cat "$PIDFILE"))"
 else
-    # Socket at containerd's default /run/containerd/containerd.sock
-    # (NOT under ~/workspace — see nerdctl.toml comment).
+    # Socket: our own polymath.sock (FIX 2026-12-27 — the system
+    # containerd owns the default /run/containerd/containerd.sock;
+    # see nerdctl.toml). NOT under ~/workspace (mount-ns boundary).
     # --config is REQUIRED: without a config file containerd's built-in
     # defaults leave the unpacker platforms empty and every pull fails
     # with "no unpack platforms defined". The config is the stock

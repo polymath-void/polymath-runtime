@@ -6,6 +6,7 @@
 <title>Polymath Runtime — Dashboard</title>
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/desktop.css">
+<link rel="stylesheet" href="/settings.css">
 <link rel="stylesheet" href="/theme.css">
 </head>
 <body>
@@ -226,7 +227,7 @@
     <p class="note">Live numbers come from the real engine (<code>nerdctl stats</code>, <code>nerdctl inspect</code>, <code>nerdctl ps/images</code>, host <code>df</code>).
     History is stored in <code>dashboard/state/analytics.json</code>, one sample every 30 s, kept for 24 h.
     It survives a dashboard restart — it does <strong>not</strong> survive a VM wipe (the file lives on VM disk).</p>
-    <p class="note">On this VM the CPU / RAM / network / block columns read “n/a”: the VM has zero cgroup controllers, so the engine returns no row or only zeros — there is nothing real to show. Uptime, restart count and image size are real on every host. On the laptop (real cgroups) the stats columns fill in.</p>
+    <p class="note">On this VM the engine exposes no per-container counters (zero cgroup controllers), so CPU / RAM / block I/O / PIDs come from the kernel <code>/proc</code> counters instead — CPU % is the tick delta over the sample interval, RAM is the summed RSS of the container’s process tree. Network I/O stays “n/a” here: host networking shares one network namespace, so per-container traffic cannot be separated. Uptime, restart count and image size are real on every host. On the laptop (real cgroups) the stats columns come from <code>nerdctl stats</code> instead.</p>
     <div id="analytics-engine" class="cards"></div>
     <h2>Per-container</h2>
     <div id="analytics-table"></div>
@@ -416,5 +417,6 @@
 <script src="/analytics.js"></script>
 <script src="/desktop-icons.js"></script>
 <script src="/desktop.js"></script>
+<script src="/settings.js"></script>
 </body>
 </html>

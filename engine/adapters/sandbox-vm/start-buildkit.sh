@@ -30,7 +30,7 @@ else
         --addr "unix://$SOCK" \
         --allow-insecure-entitlement network.host \
         --allow-insecure-entitlement security.insecure \
-        --containerd-worker-addr /run/containerd/containerd.sock \
+        --containerd-worker-addr /run/containerd/polymath.sock \
         --containerd-worker-namespace moby \
         --containerd-worker-snapshotter native \
         --containerd-worker-platform linux/amd64 \

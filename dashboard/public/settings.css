@@ -1,0 +1,102 @@
+/* settings.css — Desktop Settings panel (desktop settings agent,
+   2026-12-27). NEW file: the smoothness agent owns desktop.css, so
+   nothing here edits it — these rules only ADD the Settings panel
+   and the taskbar-top variant. Panel styling follows the task
+   manager (same vars: --d-panel-bg/fg/border, --d-radius,
+   --d-shadow, --d-accent), so it matches both themes. */
+
+/* ---- Settings panel overlay (like .desktop-taskmgr) ---- */
+#view-desktop .desktop-settings {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 8px;
+  z-index: 35;
+  max-height: calc(100% - 64px);
+  overflow-y: auto;
+  background: var(--d-panel-bg);
+  color: var(--d-panel-fg);
+  border: 1px solid var(--d-panel-border);
+  border-radius: var(--d-radius);
+  box-shadow: var(--d-shadow);
+  padding: 12px 14px;
+}
+#view-desktop .desktop-settings h3 { margin: 4px 0 8px; color: var(--d-panel-fg); }
+#view-desktop .desktop-settings h4 {
+  margin: 14px 0 6px;
+  font-size: 0.95rem;
+  color: var(--d-muted);
+}
+#view-desktop .desktop-settings h4:first-of-type { margin-top: 4px; }
+#view-desktop .desktop-settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 6px 0;
+}
+#view-desktop .desktop-settings-row label {
+  min-width: 140px;
+  font-size: 0.9rem;
+}
+#view-desktop .desktop-settings-row select,
+#view-desktop .desktop-settings-row input[type="number"] {
+  min-height: 40px;
+  padding: 8px 10px;
+  font-size: 0.95rem;
+  background: var(--d-panel-bg);
+  color: var(--d-panel-fg);
+  border: 1px solid var(--d-panel-border);
+  border-radius: var(--d-radius);
+}
+#view-desktop .desktop-settings-row button,
+#view-desktop .desktop-settings-actions button {
+  min-height: 40px;
+  margin: 2px;
+  padding: 8px 14px;
+  background: transparent;
+  color: var(--d-panel-fg);
+  border: 1px solid var(--d-panel-border);
+  border-radius: var(--d-radius);
+  font-size: 0.95rem;
+}
+#view-desktop .desktop-settings-row button.active {
+  background: var(--d-accent);
+  border-color: var(--d-accent);
+  color: #ffffff;
+}
+#view-desktop .desktop-settings-row button.primary {
+  background: var(--d-accent);
+  border-color: var(--d-accent);
+  color: #ffffff;
+}
+#view-desktop .desktop-settings-row button.danger {
+  background: #5a1f1f;
+  border-color: #7a2a2a;
+  color: #f0e0e0;
+}
+#view-desktop .desktop-settings-note {
+  font-size: 0.85rem;
+  color: var(--d-muted);
+  margin: 4px 0 8px;
+  line-height: 1.4;
+}
+#view-desktop .desktop-settings-status {
+  font-size: 0.9rem;
+  margin: 8px 0;
+  min-height: 1.2em;
+}
+#view-desktop .desktop-settings-status.bad { color: #f0a0a0; }
+#view-desktop .desktop-root[data-theme="win11"] .desktop-settings-status.bad { color: #a80000; }
+#view-desktop .desktop-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--d-panel-border);
+}
+
+/* ---- Taskbar stays at the bottom (design D2, Q5) ----
+   There is no taskbar-position option: Shuvo fixed it at the
+   bottom for both themes on 2026-12-27. No top/left rules here. */

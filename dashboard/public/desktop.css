@@ -99,23 +99,48 @@
   height: 100%;
   border: 0;
   background: #000;
+  /* Smoothness: the screen fades in when the first app opens and
+     fades out when the last one closes (see the .desktop-empty rule
+     below). Opacity/visibility only — never width/height, which
+     would layout-thrash on every resize. */
+  opacity: 1;
+  transition: opacity .35s ease, visibility 0s linear;
 }
 /* Empty desktop: hide the iframe (visibility keeps the Xpra client
    connected) so the themed wallpaper + desktop icons show through.
    With an app running the iframe is back and its windows cover the
    screen, as on a real desktop. */
-#view-desktop .desktop-area.desktop-empty .desktop-screen iframe { visibility: hidden; }
+#view-desktop .desktop-area.desktop-empty .desktop-screen iframe {
+  visibility: hidden;
+  opacity: 0;
+  /* Hide visibility only AFTER the fade-out finishes, so closing the
+     last app fades the screen out instead of snapping it away. */
+  transition: opacity .3s ease, visibility 0s linear .3s;
+}
 #view-desktop .desktop-icons {
   position: absolute;
   top: 12px;
   left: 12px;
   z-index: 5;
-  display: none;
+  /* Smoothness: always laid out (flex), hidden with opacity +
+     visibility instead of display:none — so the icons fade in/out
+     when the desktop empties/fills, instead of snapping. Visually
+     identical to display:none (invisible + unclickable when hidden). */
+  display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity .3s ease, visibility 0s linear .3s;
 }
-#view-desktop .desktop-area.desktop-empty .desktop-icons { display: flex; }
+#view-desktop .desktop-area.desktop-empty .desktop-icons {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity .3s ease, visibility 0s linear;
+}
 #view-desktop .desktop-icon {
   display: flex;
   flex-direction: column;
@@ -135,7 +160,9 @@
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
 }
 #view-desktop .desktop-root[data-theme="win11"] .desktop-icon { text-shadow: 0 1px 3px rgba(255, 255, 255, 0.7); }
-#view-desktop .desktop-icon:hover:not(:disabled) { background: rgba(128, 128, 128, 0.25); border-color: rgba(128, 128, 128, 0.4); }
+#view-desktop .desktop-icon:hover:not(:disabled) { background: rgba(128, 128, 128, 0.25); border-color: rgba(128, 128, 128, 0.4); transform: translateY(-2px); }
+#view-desktop .desktop-icon:active:not(:disabled) { transform: translateY(0) scale(.96); }
+#view-desktop .desktop-icon { transition: transform .18s ease, background-color .18s ease, border-color .18s ease, opacity .25s ease; }
 #view-desktop .desktop-icon:disabled { opacity: 0.5; cursor: default; }
 #view-desktop .desktop-icon-glyph { display: flex; }
 #view-desktop .desktop-icon-glyph svg { width: 32px; height: 32px; }
@@ -224,7 +251,9 @@
   border: 1px solid transparent;
   border-radius: var(--d-radius);
 }
-#view-desktop .desktop-start:hover { background: var(--d-entry-hover); }
+#view-desktop .desktop-start:hover { background: var(--d-entry-hover); transform: translateY(-2px); }
+#view-desktop .desktop-start:active { transform: translateY(0) scale(.94); }
+#view-desktop .desktop-start { transition: transform .18s ease, background-color .18s ease; }
 #view-desktop .desktop-root[data-theme="win11"] .desktop-start { color: var(--d-accent); }
 #view-desktop .desktop-task-entry {
   flex: 0 0 auto;
@@ -244,8 +273,16 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  /* Smoothness: hover lift + the minimized dim fades (transform /
+     opacity / background only — no layout properties). NOTE: do NOT
+     put a creation keyframe animation on this selector — the taskbar
+     re-renders (innerHTML) on every 10 s poll, which would replay it
+     forever. Hover/press transitions are safe; they only run on
+     interaction. */
+  transition: transform .18s ease, background-color .18s ease, opacity .25s ease, border-bottom-color .25s ease;
 }
-#view-desktop .desktop-task-entry:hover { background: var(--d-entry-hover); }
+#view-desktop .desktop-task-entry:hover { background: var(--d-entry-hover); transform: translateY(-2px); }
+#view-desktop .desktop-task-entry:active { transform: translateY(0) scale(.96); }
 #view-desktop .desktop-task-entry.active {
   border-bottom-color: var(--d-accent);
   background: var(--d-accent-tint);
@@ -335,7 +372,9 @@
   font-size: 0.95rem;
   text-align: center;
 }
-#view-desktop .desktop-menu-app:hover:not(:disabled) { background: var(--d-entry-hover); }
+#view-desktop .desktop-menu-app:hover:not(:disabled) { background: var(--d-entry-hover); transform: translateY(-2px); }
+#view-desktop .desktop-menu-app:active:not(:disabled) { transform: translateY(0) scale(.96); }
+#view-desktop .desktop-menu-app { transition: transform .18s ease, background-color .18s ease, opacity .25s ease; }
 #view-desktop .desktop-menu-app:disabled { opacity: 0.5; cursor: default; }
 #view-desktop .desktop-menu-app .tile-reason {
   font-size: 0.8rem;
@@ -525,3 +564,113 @@ body.desktop-fullscreen #view-desktop #desktop-status.show { display: block; }
 }
 #view-desktop .desktop-exit:hover { opacity: 1; }
 body.desktop-fullscreen #view-desktop .desktop-exit { display: inline-flex; align-items: center; }
+
+/* ==== DESKTOP SMOOTHNESS — CSS-only motion (2026-12-27) ====
+   Rules: transform / opacity only, no layout properties, no new
+   dependencies, no colour or layout changes — motion only. Works in
+   both themes (Linux + Win11); the only theme difference is the
+   Start menu's transform-origin (bottom-left in Linux, bottom-centre
+   in Win11, matching where the Start button sits).
+   HONEST LIMITS (verified against desktop.js — see report):
+   - App WINDOWS live inside the Xpra iframe (Xpra's own DOM). No
+     dashboard CSS can reach them, so a per-window open/minimize
+     animation is impossible from here. What CAN fade is the screen
+     itself: the iframe fades in when the first app opens and out
+     when the last closes (the .desktop-empty rules above).
+   - Dashboard-side minimize is NOT display:none in this codebase —
+     it is the .minimized class (opacity .55) on the taskbar entry,
+     Tier 2 only. That dim now fades via the entry's transition.
+   - There is NO .starting class in desktop.js, so the launch pulse
+     below (.starting) is defined but inert until JS adds the class —
+     see the exact JS change in the report. Until then, launch
+     feedback is the status toast sliding in + the screen fade-in.
+   - The taskbar re-renders (innerHTML) on every 10 s poll, so NO
+     creation keyframe animation is put on task entries / desktop
+     icons / menu tiles — it would replay every 10 s. Only hover /
+     press transitions live on those selectors. */
+
+/* ---- Start menu open: fade + rise from the Start button ----
+   The menu is toggled with the `hidden` attribute (desktop.js
+   toggleMenu). In Chromium, going from display:none to displayed
+   restarts a CSS animation on the element, so this runs on every
+   open — and the menu element itself is never re-created by the
+   10 s poll (only its innerHTML is), so it does NOT replay. */
+@keyframes d-menu-in {
+  from { opacity: 0; transform: translateY(10px) scale(.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+#view-desktop .desktop-menu {
+  transform-origin: bottom left;
+  animation: d-menu-in .22s ease-out;
+}
+#view-desktop .desktop-root[data-theme="win11"] .desktop-menu {
+  /* Win11 menu is centred (translateX(-50%) in the base rule), so
+     the keyframe transform must keep that centring — otherwise the
+     menu would jump left during the animation. */
+  transform-origin: bottom center;
+  animation-name: d-menu-in-win11;
+}
+@keyframes d-menu-in-win11 {
+  from { opacity: 0; transform: translateX(-50%) translateY(10px) scale(.97); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+
+/* ---- Task manager + context menu open: same fade/rise ---- */
+@keyframes d-panel-in {
+  from { opacity: 0; transform: translateY(-6px) scale(.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+#view-desktop .desktop-taskmgr { animation: d-panel-in .2s ease-out; }
+#view-desktop .desktop-ctxmenu { animation: d-panel-in .16s ease-out; }
+
+/* ---- App-launch feedback: taskbar pulse while an app starts ----
+   INERT until JS adds the class (no .starting exists today). The
+   intended hook: desktop.js launchApp() adds .starting to the
+   task entry on launch and removes it on job done/fail (see the
+   report for the exact 3-line change). Until then this rule matches
+   nothing and changes nothing. Pulse = opacity + a small lift only.
+   NOTE: the poll re-creates task entries every 10 s, so a .starting
+   animation must be REMOVED by JS when the launch finishes — if it
+   stayed, the poll would replay the pulse forever. */
+@keyframes d-starting-pulse {
+  0%, 100% { opacity: 1; transform: translateY(0); }
+  50% { opacity: .55; transform: translateY(-3px); }
+}
+#view-desktop .desktop-task-entry.starting {
+  animation: d-starting-pulse .7s ease-in-out infinite;
+}
+
+/* ---- Launch status toast: slide + fade in (full-screen mode) ----
+   In full-screen mode the toast is display:none until .show is set
+   (desktop.js setStatus), so this animation runs each time a launch
+   message appears. Outside full-screen the toast is a plain line
+   and this rule does not apply. */
+@keyframes d-toast-in {
+  from { opacity: 0; transform: translateX(-50%) translateY(-8px); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+body.desktop-fullscreen #view-desktop #desktop-status.show {
+  animation: d-toast-in .25s ease-out;
+}
+
+/* ---- Reduced motion: everything still works, nothing moves ---- */
+@media (prefers-reduced-motion: reduce) {
+  #view-desktop .desktop-menu,
+  #view-desktop .desktop-root[data-theme="win11"] .desktop-menu,
+  #view-desktop .desktop-taskmgr,
+  #view-desktop .desktop-ctxmenu,
+  #view-desktop .desktop-task-entry.starting,
+  body.desktop-fullscreen #view-desktop #desktop-status.show {
+    animation: none;
+  }
+  #view-desktop .desktop-screen iframe,
+  #view-desktop .desktop-area.desktop-empty .desktop-screen iframe,
+  #view-desktop .desktop-icons,
+  #view-desktop .desktop-area.desktop-empty .desktop-icons,
+  #view-desktop .desktop-task-entry,
+  #view-desktop .desktop-start,
+  #view-desktop .desktop-icon,
+  #view-desktop .desktop-menu-app {
+    transition: none;
+  }
+}

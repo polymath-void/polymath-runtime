@@ -29,6 +29,7 @@ export PATH="$PROJECT/resources/runtime/bin:$PATH"
 }
 
 # Always rebuild from current dashboard/ source (stale-image trap, see above).
+"$PROJECT/services/_clean-stale-name.sh" polymath-dashboard || true
 "$PROJECT/dashboard/start-dashboard.sh" --container --rebuild
 
 # Health check: /api/health must answer 200.

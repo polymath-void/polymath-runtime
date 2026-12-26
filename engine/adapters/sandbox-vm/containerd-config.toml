@@ -175,7 +175,13 @@ imports = ['/etc/containerd/conf.d/*.toml']
     gid = 0
 
   [plugins.'io.containerd.server.v1.grpc']
-    address = '/run/containerd/containerd.sock'
+    # FIX (2026-12-27): our grpc socket is polymath.sock, NOT the default
+    # containerd.sock. The system containerd (/usr/bin/containerd, installed
+    # by the docker-live-projects rebuild for the PodPitch stack) owns the
+    # default socket; when it started it unlinked ours and stole the path,
+    # so nerdctl talked to the WRONG containerd (wrong images, system runc
+    # -> keyring EPERM on every new start). Two containerds, two sockets.
+    address = '/run/containerd/polymath.sock'
     uid = 0
     gid = 0
     max_recv_message_size = 16777216
@@ -194,7 +200,7 @@ imports = ['/etc/containerd/conf.d/*.toml']
     address = ''
 
   [plugins.'io.containerd.server.v1.ttrpc']
-    address = '/run/containerd/containerd.sock.ttrpc'
+    address = '/run/containerd/polymath.sock.ttrpc'
     uid = 0
     gid = 0
 

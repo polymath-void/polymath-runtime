@@ -9,8 +9,8 @@ run:
   command: "node server.js"
 
 ports:
-  - container: 3000
-    host: 3000
+  - container: 3002
+    host: 3002
 
 sandbox:
   memory_mb: 512

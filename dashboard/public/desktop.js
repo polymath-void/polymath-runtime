@@ -118,6 +118,7 @@
       '<div class="desktop-taskbar" id="desktop-taskbar"></div>' +
       '<div class="desktop-menu" id="desktop-menu" hidden></div>' +
       '<div class="desktop-taskmgr" id="desktop-taskmgr" hidden></div>' +
+      '<div class="desktop-settings" id="desktop-settings" hidden></div>' +
       '<div class="desktop-ctxmenu" id="desktop-ctxmenu" hidden></div>' +
       '<p class="desktop-xpra-line" id="desktop-status" aria-live="polite"></p>' +
       // The way back to the dashboard in full-screen mode: a small pill
@@ -279,6 +280,7 @@
       '<p class="desktop-menu-empty" id="desktop-menu-empty" hidden>No apps match that search.</p>' +
       '<div class="desktop-menu-row"><span>Theme:</span>' + themeButtonsHTML() + '</div>' +
       '<div class="desktop-menu-row"><button type="button" id="desktop-open-tm">Task manager</button>' +
+      '<button type="button" id="desktop-open-settings">Settings</button>' +
       '<button type="button" id="desktop-open-dash">Dashboard</button>' +
       '<button type="button" id="desktop-close-menu">Close menu</button></div>';
     const applyFilter = () => {
@@ -306,6 +308,7 @@
     menu.querySelectorAll('[data-theme-btn]').forEach((b) =>
       b.addEventListener('click', () => applyTheme(b.dataset.themeBtn)));
     $('#desktop-open-tm').addEventListener('click', () => { closeMenu(); openTaskManager(); });
+    $('#desktop-open-settings').addEventListener('click', () => { closeMenu(); if (window.PM.openDesktopSettings) window.PM.openDesktopSettings(); });
     $('#desktop-open-dash').addEventListener('click', () => { closeMenu(); exitToDashboard(); });
     $('#desktop-close-menu').addEventListener('click', closeMenu);
   }
@@ -580,7 +583,7 @@
     if (ctx && !ctx.hidden && !ctx.contains(e.target) && !e.target.closest('[data-task-app]')) closeCtxMenu();
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { closeMenu(); closeCtxMenu(); closeTaskManager(); }
+    if (e.key === 'Escape') { closeMenu(); closeCtxMenu(); closeTaskManager(); if (window.PM.closeDesktopSettings) window.PM.closeDesktopSettings(); }
   });
 
   // Shared by the Launcher view's "Desktop apps" tiles (§4.4): launch

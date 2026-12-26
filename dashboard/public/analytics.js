@@ -132,9 +132,11 @@
               `<td>${net}</td><td>${blk}</td>` +
               `<td>${cell(c.pids)}</td></tr>`;
           }).join('') + '</tbody></table>' +
-          '<p class="note">CPU, RAM, network I/O, block I/O and PIDs come from <code>nerdctl stats</code>. ' +
-          'On this VM they read “n/a” because the VM has zero cgroup controllers — the engine returns no row or only zeros, so there is nothing real to show. ' +
-          'Uptime, restart count and image size are real on every host. On the laptop (real cgroups) the stats columns fill in.</p>';
+          '<p class="note">CPU, RAM, block I/O and PIDs come from <code>nerdctl stats</code> where the engine exposes them (laptop), ' +
+          'or from the kernel <code>/proc</code> counters on this VM, where the engine exposes nothing (zero cgroup controllers) — ' +
+          'CPU % is the tick delta over the sample interval, RAM is the summed RSS of the container\u2019s process tree. ' +
+          'Network I/O stays \u201cn/a\u201d on this VM: host networking shares one network namespace, so per-container traffic cannot be separated. ' +
+          'Uptime, restart count and image size are real on every host.</p>';
       return d;
     } catch (e) {
       $('#analytics-engine').innerHTML = '<p class="bad">Failed to load analytics: ' + esc(e.message) + '</p>';
@@ -154,7 +156,7 @@
       $('#analytics-chart-note').textContent = !series
         ? 'Pick a container to chart it.'
         : (!cpuOk && !memOk)
-          ? 'No CPU/RAM history for ' + selectedContainer + ' in this range — on this VM nerdctl stats returns no real counters, so there is nothing to plot yet. Uptime / restarts / image size above are still real.'
+          ? 'No CPU/RAM history for ' + selectedContainer + ' in this range — the engine reported no counters for that sample (on this VM the /proc fallback needs two samples before CPU % appears). Uptime / restarts / image size above are still real.'
           : 'Showing ' + d.points + ' samples (' + range + ', 1 sample per 30 s). Gaps mean the container was not running or the engine reported no counters for that sample.';
     } catch (e) {
       $('#analytics-chart-note').textContent = 'History failed to load: ' + e.message;

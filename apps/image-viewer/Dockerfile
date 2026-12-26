@@ -18,8 +18,22 @@
 # in debs/ instead: it provides dbus-session-bus, which is what
 # dconf/xfconf need.
 FROM polymath/runtime:base-bookworm
+# Laptop base defaults to USER polymath; the install steps need root (firefox/terminal do the same).
+USER root
 COPY debs/ /tmp/debs/
-RUN dpkg -i /tmp/debs/*.deb && dpkg --configure -a && rm -rf /tmp/debs
+# Laptop base has mawk but no /usr/bin/awk alternative; libpaper1's
+# debconf config script calls awk and dies (exit 127) without it.
+RUN update-alternatives --install /usr/bin/awk awk /usr/bin/mawk 5 || ln -sf /usr/bin/mawk /usr/bin/awk
+# Two-pass install (laptop): single-pass dpkg -i is order-fragile —
+# libpam-modules pre-depends on libpam-modules-bin being configured,
+# and glob order can reach modules first. Pass 1 unpacks, configure
+# settles it, pass 2 installs what the pre-dependency blocked.
+RUN export DEBIAN_FRONTEND=noninteractive; dpkg -i --force-confdef --force-confold /tmp/debs/*.deb; dpkg --configure -a --force-confdef --force-confold; dpkg -i --force-confdef --force-confold /tmp/debs/*.deb && dpkg --configure -a --force-confdef --force-confold && rm -rf /tmp/debs
+# shared-mime-info ships the MIME database source, but the dpkg trigger
+# that runs update-mime-database does not fire in this two-pass build.
+# Without /usr/share/mime/mime.cache, glib cannot guess image MIME types
+# and gdk-pixbuf rejects every image (Thunar segfaults on its icons).
+RUN update-mime-database /usr/share/mime
 # base-bookworm has no polymath user (chown fails: invalid user),
 # so create it first — same user firefox expects.
 RUN id -u polymath >/dev/null 2>&1 || useradd -m -s /bin/bash polymath \

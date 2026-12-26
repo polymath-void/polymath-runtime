@@ -831,7 +831,7 @@ async function listImages() {
 async function listContainers() {
   const r = await nerdctlJson(['ps', '-a']);
   if (!r.ok) return { ok: false, error: r.error, items: [] };
-  return { ok: true, items: r.items.map((c) => ({ id: c.ID, name: c.Names || c.Name, image: c.Image, command: c.Command, status: c.Status, ports: c.Ports, created: c.CreatedAt || c.Created })) };
+  return { ok: true, items: r.items.map((c) => ({ id: c.ID, name: (c.Names || c.Name || '').trim() || String(c.ID || '').slice(0, 12), image: c.Image, command: c.Command, status: c.Status, ports: c.Ports, created: c.CreatedAt || c.Created })) };
 }
 async function listVolumes() {
   const r = await nerdctlJson(['volume', 'ls']);
@@ -1626,7 +1626,7 @@ async function detectGitHubRepo(repoUrl) {
       }
     } catch { releaseAssets = null; }
     const lockfile = has('package-lock.json') || has('yarn.lock') || has('pnpm-lock.yaml');
-    let build = null, kind = null, kindSource = 'user-choice', runCommand = null, port = null, fromLine = null, unsupportedReason = null;
+    let build = null, kind = null, kindSource = 'user-choice', runCommand = null, entrypoint = null, port = null, fromLine = null, unsupportedReason = null;
     if (dockerfile) {
       build = 'dockerfile';
       const fromM = dockerfile.match(/^FROM\s+(\S+)/m); fromLine = fromM ? fromM[1] : null;
@@ -1635,6 +1635,17 @@ async function detectGitHubRepo(repoUrl) {
       if (cmds.length) {
         const last = cmds[cmds.length - 1][1].trim();
         try { const arr = JSON.parse(last); runCommand = Array.isArray(arr) ? arr.join(' ') : last; } catch { runCommand = last; }
+      }
+      // ENTRYPOINT is the run command when there is no CMD (e.g.
+      // http-party/http-server uses ENTRYPOINT ["node", "./bin/http-server"]
+      // and no CMD). It is kept separate from runCommand on purpose:
+      // verify runs the image default when runCommand is null (the
+      // ENTRYPOINT then runs naturally), while the generated polymath.yaml
+      // needs a run.command for prun's validation — see genInstallYaml.
+      const entries = [...dockerfile.matchAll(/^ENTRYPOINT\s+(.+)$/gm)];
+      if (entries.length) {
+        const last = entries[entries.length - 1][1].trim();
+        try { const arr = JSON.parse(last); entrypoint = Array.isArray(arr) ? arr.join(' ') : last; } catch { entrypoint = last; }
       }
     } else if (pkgJson) {
       if (!lockfile) unsupportedReason = 'This Node app has no lockfile — I install from the lockfile so the build is reproducible. Ask the repo owner for one, or install from its Dockerfile.';
@@ -1668,7 +1679,7 @@ async function detectGitHubRepo(repoUrl) {
     if (desktopExec) runCommand = desktopExec;
     const commit = (await execFileAsync('git', ['-C', repoDir, 'rev-parse', 'HEAD'], { timeout: 15000 })).stdout.trim();
     const id = newJobId();
-    const detection = { id, owner, repo, repo_url: url, commit, signals, build, kind, kind_source: kindSource, run_command: runCommand, port, from_line: fromLine, release_assets: releaseAssets, unsupported_reason: unsupportedReason };
+    const detection = { id, owner, repo, repo_url: url, commit, signals, build, kind, kind_source: kindSource, run_command: runCommand, entrypoint, port, from_line: fromLine, release_assets: releaseAssets, unsupported_reason: unsupportedReason };
     DETECTIONS.set(id, { ...detection, expires_at: Date.now() + 3600 * 1000 });
     return detection;
   } finally {
@@ -1833,10 +1844,17 @@ function genInstallYaml(p) {
   lines.push('  # Schema requires a language; the image pin IS the resolution.');
   lines.push('  language: node');
   lines.push(`  image: ${p.image}`);
-  if (p.runCommand) {
-    lines.push('run:');
-    lines.push(`  command: ${JSON.stringify(p.runCommand)}`);
-  }
+  // prun REQUIRES a run.command in polymath.yaml — omitting `run:` fails
+  // the build with "missing field `run`" (seen on http-party/http-server,
+  // 2026-12-26). When the repo gives no run command (Dockerfile with
+  // ENTRYPOINT but no CMD), the image's ENTRYPOINT is the run command.
+  // If neither exists, `true` keeps the yaml valid — the container then
+  // runs the image default (verify uses p.runCommand, null here, so it
+  // runs the image default too); a genuinely un-runnable image fails at
+  // verify, not at build validation.
+  const runCmd = p.runCommand || p.entrypoint || 'true';
+  lines.push('run:');
+  lines.push(`  command: ${JSON.stringify(runCmd)}`);
   if (p.port) {
     lines.push('ports:');
     lines.push(`  - container: ${p.port}`);
@@ -3573,6 +3591,278 @@ async function handle(req, res) {
       }
     }
 
+    // === DESKTOP SETTINGS (2026-12-27, desktop settings agent) ===
+    // Fonts + display/scaling/resolution for the Desktop view.
+    // Persistence: state/desktop-settings.json (the test instance's
+    // own STATE_DIR, so production state is untouched) — survives a
+    // dashboard restart. Nothing here touches desktop.css, app.js,
+    // any app image, or the laptop.
+    //
+    // HONEST LIMITS (verified, see GET /api/desktop/settings notes):
+    // - Font family/size style the dashboard SHELL (taskbar, menu,
+    //   panels). App WINDOWS render fonts from their own image:
+    //   DejaVu in Terminal/Xpra, Liberation in Firefox/Files/Editor/
+    //   Calculator/Image Viewer/PDF, nothing in the base image. Only
+    //   those families are offered — anything else would fall back
+    //   silently. Antialiasing/hinting are NOT offered: X11 apps
+    //   render via fontconfig inside their image, and the browser
+    //   shell exposes no such toggle — a setting that changes
+    //   nothing visible would be fake.
+    // - Resolution: the Xvfb screen size is fixed when the Xpra
+    //   server starts (--xvfb="-screen 0 WxHx24"). There is no live
+    //   resize in `xpra control` (the command list comes from
+    //   `xpra control :100 help` at request time — if a resize
+    //   command ever appears, the route uses it). So a resolution
+    //   change is saved and either (a) applied by RESTARTING
+    //   polymath-xpra with the new -screen size (explicit tap only
+    //   — it closes every open app window, the X server dies), or
+    //   (b) left pending for the next xpra start. Never faked live.
+    // - DPI (--dpi, man: apps read it at startup, 10–500) is also
+    //   start-time only: saved, applied by the same restart.
+    // - Scaling % is a BROWSER-ONLY zoom of the whole screen
+    //   (CSS transform on the iframe layer). The Xpra session is
+    //   unchanged; the setting says so.
+    // - Taskbar is FIXED at the bottom for both themes (design D2,
+    //   Shuvo's call 2026-12-27, Q5). There is NO taskbar-position
+    //   option — top/left are not offered.
+    // - The terminal auto-launches when the Desktop view opens (Q3,
+    //   Shuvo's call 2026-12-27): setting autoLaunchTerminal,
+    //   default ON, wired in settings.js (PM.loadDesktopView wrap).
+    // - Wallpaper is the dashboard-owned .desktop-area background:
+    //   visible only while no apps run (the iframe hides then,
+    //   desktop.js renderArea). It never themes inside the iframe.
+    const DESKTOP_SETTINGS_FILE = () => path.join(STATE_DIR, 'desktop-settings.json');
+    const DESKTOP_SETTINGS_DEFAULTS = {
+      fontFamily: 'system', fontSize: 16, theme: 'linux', wallpaper: 'theme',
+      resolution: '1600x1000', scaling: 100, dpi: 96, autoLaunchTerminal: true,
+    };
+    // Font stacks actually present in the app images (verified from
+    // the .deb manifests on disk, 2026-12-27): fonts-dejavu-core in
+    // Terminal + Xpra; fonts-liberation in Firefox/Files/Editor/
+    // Calculator/Image Viewer/PDF (PDF also has URW Base35). The
+    // base image has NO fonts at all. No Noto/Inter/Ubuntu anywhere.
+    const DESKTOP_FONT_FAMILIES = {
+      system: { label: 'System', stack: 'system-ui, "Segoe UI", Roboto, sans-serif', source: 'Browser default — the dashboard shell font (same as the themes ship).' },
+      'dejavu-sans': { label: 'DejaVu Sans', stack: '"DejaVu Sans", system-ui, sans-serif', source: 'fonts-dejavu-core — in the Terminal and Xpra images.' },
+      'liberation-sans': { label: 'Liberation Sans', stack: '"Liberation Sans", system-ui, sans-serif', source: 'fonts-liberation — in the Firefox, Files, Text Editor, Calculator, Image Viewer and PDF images.' },
+      'dejavu-mono': { label: 'DejaVu Sans Mono', stack: '"DejaVu Sans Mono", ui-monospace, monospace', source: 'fonts-dejavu-core — Terminal + Xpra images. Monospace, best for the terminal look.' },
+      'liberation-mono': { label: 'Liberation Mono', stack: '"Liberation Mono", ui-monospace, monospace', source: 'fonts-liberation — Firefox/Files/Editor/Calculator/Image Viewer/PDF images.' },
+    };
+    const DESKTOP_FONT_SIZES = [12, 14, 16, 18, 20];
+    const DESKTOP_RESOLUTIONS = ['1280x800', '1600x1000', '1920x1080'];
+    const DESKTOP_SCALINGS = [75, 100, 125, 150, 200];
+    const DESKTOP_DPIS = [96, 120, 144, 192];
+    const DESKTOP_WALLPAPERS = {
+      theme: { label: 'Theme default', css: '' },
+      midnight: { label: 'Midnight', css: 'radial-gradient(1100px 700px at 78% 18%, rgba(30, 64, 175, 0.5), transparent 60%), radial-gradient(900px 700px at 12% 88%, rgba(88, 28, 135, 0.4), transparent 60%), radial-gradient(ellipse at center, #0f172a 0%, #0b1120 70%)' },
+      sunset: { label: 'Sunset', css: 'radial-gradient(1100px 700px at 78% 18%, rgba(234, 88, 12, 0.45), transparent 60%), radial-gradient(900px 700px at 12% 88%, rgba(190, 24, 93, 0.35), transparent 60%), linear-gradient(160deg, #431407, #1c0a00 70%)' },
+    };
+    const DESKTOP_TASKBAR_NOTE = 'Taskbar is fixed at the bottom for both themes (design D2, Shuvo’s call 2026-12-27, Q5).';
+    function sanitizeDesktopSettings(input) {
+      const s = { ...DESKTOP_SETTINGS_DEFAULTS, ...(input && typeof input === 'object' ? input : {}) };
+      if (!DESKTOP_FONT_FAMILIES[s.fontFamily]) s.fontFamily = DESKTOP_SETTINGS_DEFAULTS.fontFamily;
+      const size = Number(s.fontSize);
+      s.fontSize = DESKTOP_FONT_SIZES.includes(size) ? size : DESKTOP_SETTINGS_DEFAULTS.fontSize;
+      if (s.theme !== 'win11') s.theme = 'linux';
+      if (!DESKTOP_WALLPAPERS[s.wallpaper]) s.wallpaper = 'theme';
+      if (!DESKTOP_RESOLUTIONS.includes(s.resolution)) s.resolution = DESKTOP_SETTINGS_DEFAULTS.resolution;
+      const sc = Number(s.scaling);
+      s.scaling = DESKTOP_SCALINGS.includes(sc) ? sc : DESKTOP_SETTINGS_DEFAULTS.scaling;
+      const dpi = Number(s.dpi);
+      s.dpi = DESKTOP_DPIS.includes(dpi) ? dpi : DESKTOP_SETTINGS_DEFAULTS.dpi;
+      // Terminal auto-launch (Q3): default ON; only an explicit
+      // false turns it off. Unknown/truthy values mean ON.
+      s.autoLaunchTerminal = s.autoLaunchTerminal !== false;
+      delete s.taskbarPosition; // Q5: fixed bottom — never stored.
+      return s;
+    }
+    async function loadDesktopSettings() {
+      return sanitizeDesktopSettings(await readJsonFile(DESKTOP_SETTINGS_FILE(), {}));
+    }
+    async function saveDesktopSettings(next) {
+      const s = sanitizeDesktopSettings(next);
+      await writeJsonFile(DESKTOP_SETTINGS_FILE(), { ...s, updated_at: nowIso() });
+      return s;
+    }
+    function desktopSettingsOptions() {
+      return {
+        fonts: Object.entries(DESKTOP_FONT_FAMILIES).map(([id, f]) => ({ id, ...f })),
+        fontSizes: DESKTOP_FONT_SIZES,
+        resolutions: DESKTOP_RESOLUTIONS,
+        scalings: DESKTOP_SCALINGS,
+        dpis: DESKTOP_DPIS,
+        wallpapers: Object.entries(DESKTOP_WALLPAPERS).map(([id, w]) => ({ id, label: w.label, css: w.css })),
+      };
+    }
+    // Best-effort live Xpra screen size from `xpra info :100`.
+    // Returns "WxH" or null (never invented: no match = unknown).
+    async function xpraLiveSize() {
+      try {
+        const r = await nerdctl(['exec', 'polymath-xpra', 'xpra', 'info', ':100'], { timeout: 20000 });
+        if (!r.ok) return null;
+        for (const line of String(r.stdout || '').split('\n')) {
+          if (!/display|screen|desktop|resolution|size/i.test(line)) continue;
+          const m = line.match(/(\d{3,4})x(\d{3,4})/);
+          if (m) return `${m[1]}x${m[2]}`;
+        }
+        return null;
+      } catch { return null; }
+    }
+    // Live `xpra control` command list (xpra 7: from `help`).
+    async function xpraControlHelp() {
+      const r = await nerdctl(['exec', 'polymath-xpra', 'xpra', 'control', ':100', 'help'], { timeout: 20000 });
+      return r.ok ? (r.stdout || '') : '';
+    }
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    // Restart polymath-xpra with a new screen size + DPI. The start
+    // command is start-xpra.sh verbatim (read, not modified) with the
+    // -screen size and --dpi swapped in. Image is checked BEFORE the
+    // old container is stopped, so a missing image never kills a
+    // running session. WARNING: the X server dies, so every open app
+    // window closes with it — callers must confirm first.
+    async function restartXpra(resolution, dpi) {
+      const [w, h] = String(resolution).split('x').map(Number);
+      if (!w || !h) throw new Error(`bad resolution ${resolution}`);
+      const images = await listImages();
+      const have = (images.items || []).some((i) => `${i.repository}:${i.tag}` === 'polymath/runtime:xpra-1');
+      if (!have) throw new Error('xpra image polymath/runtime:xpra-1 is not built on this host — cannot restart the screen');
+      const stop = await nerdctl(['stop', 'polymath-xpra'], { timeout: 30000 });
+      if (!stop.ok && !/no such container/i.test(stop.stderr || '')) {
+        throw new Error(`could not stop polymath-xpra: ${(stop.stderr || stop.error || '').trim().slice(0, 300)}`);
+      }
+      await nerdctl(['rm', '-f', 'polymath-xpra'], { timeout: 30000 }).catch(() => {});
+      const cmd = `export HOME=/home/polymath; mkdir -p "$HOME/.xpra-runtime"; chmod 700 "$HOME/.xpra-runtime"; export XDG_RUNTIME_DIR="$HOME/.xpra-runtime"; exec xpra start :100 --daemon=no --bind-tcp=127.0.0.1:10000 --html=on --xvfb="Xvfb -screen 0 ${w}x${h}x24 -ac" --dpi=${dpi} --encoding=h264 --opengl=no --pulseaudio=no --notifications=no --mdns=no`;
+      const baseArgs = ['run', '-d', '--name', 'polymath-xpra', '--network', 'host', '-v', 'polymath-xpra-sockets:/tmp/.X11-unix', '--memory', '512m', 'polymath/runtime:xpra-1', 'bash', '-c', cmd];
+      let run = await nerdctl(baseArgs, { timeout: 60000 });
+      if (!run.ok && /keyring/i.test(run.stderr || '')) {
+        // VM quirk (verified 2026-12-27): this VM's /run/containerd
+        // socket is owned by the system containerd, whose shim finds
+        // /usr/bin/runc — and keyctl(2) is EPERM in this sandbox, so
+        // a plain run dies on the session keyring. The repo's
+        // crun-nokeyring wrapper is the proven fix (same one the
+        // live-pitch stack uses). Retry ONLY on that exact failure:
+        // on the laptop the plain run works and stays the path.
+        const wrapper = path.join(PROJECT_HOME, 'resources', 'runtime', 'bin', 'crun-nokeyring');
+        // The failed plain run can leave a created-but-never-started
+        // container holding the name — remove it before retrying.
+        await nerdctl(['rm', '-f', 'polymath-xpra'], { timeout: 30000 }).catch(() => {});
+        run = await nerdctl(['run', '-d', '--name', 'polymath-xpra', '--network', 'host', '--runtime', wrapper, '-v', 'polymath-xpra-sockets:/tmp/.X11-unix', '--memory', '512m', 'polymath/runtime:xpra-1', 'bash', '-c', cmd], { timeout: 60000 });
+      }
+      if (!run.ok) throw new Error(`could not start polymath-xpra at ${resolution}: ${(run.stderr || run.error || '').trim().slice(0, 300)}`);
+      for (let i = 0; i < 15; i++) {
+        await sleep(2000);
+        if ((await xpraStatus()).status === 'up') return true;
+      }
+      throw new Error('polymath-xpra restarted but /api/display/xpra still reports down after 30 s');
+    }
+    if (method === 'GET' && p === '/api/desktop/settings') {
+      try {
+        const settings = await loadDesktopSettings();
+        const xpra = await xpraStatus();
+        const liveSize = xpra.status === 'up' ? await xpraLiveSize() : null;
+        return json(res, 200, {
+          ok: true, settings, options: desktopSettingsOptions(),
+          xpra: { status: xpra.status, configured_size: xpra.size || null, live_size: liveSize },
+          notes: [
+            'Font family + size style the dashboard shell only (taskbar, Start menu, panels). App windows use the font from their own image: DejaVu in Terminal, Liberation in Firefox/Files/Text Editor/Calculator/Image Viewer/PDF.',
+            'Antialiasing/hinting are not offered: X11 apps render via fontconfig inside their image and the browser shell exposes no such toggle.',
+            'Resolution and DPI are Xpra start-time settings (Xvfb -screen size, --dpi). No live resize exists in xpra control — changing them restarts polymath-xpra, which closes every open app window.',
+            'Scaling % is a browser-only zoom of the screen (CSS transform). The Xpra session is unchanged.',
+            DESKTOP_TASKBAR_NOTE,
+            'Terminal auto-launches when the Desktop view opens (Q3, default ON — switch it off in Settings).',
+            'Wallpaper shows only while no apps run (the /xpra/ iframe hides then); it never themes inside app windows.',
+          ],
+        });
+      } catch (e) {
+        return errJson(res, 503, 'desktop settings unreadable', e.message);
+      }
+    }
+    if (method === 'POST' && p === '/api/desktop/settings') {
+      try {
+        const parsed = await readJsonBodySafe(req);
+        if (!parsed.ok) return errJson(res, 400, 'invalid JSON body', parsed.error);
+        const cur = await loadDesktopSettings();
+        const saved = await saveDesktopSettings({ ...cur, ...(parsed.body || {}) });
+        return json(res, 200, { ok: true, settings: saved, options: desktopSettingsOptions() });
+      } catch (e) {
+        return errJson(res, 503, 'desktop settings not saved', e.message);
+      }
+    }
+    const resMatch = p.match(/^\/api\/desktop\/display\/resolution$/);
+    if (method === 'POST' && resMatch) {
+      try {
+        const parsed = await readJsonBodySafe(req);
+        if (!parsed.ok) return errJson(res, 400, 'invalid JSON body', parsed.error);
+        const body = parsed.body || {};
+        if (!DESKTOP_RESOLUTIONS.includes(body.resolution)) {
+          return errJson(res, 400, 'unknown resolution', `${body.resolution} — offered: ${DESKTOP_RESOLUTIONS.join(', ')}`);
+        }
+        const cur = await loadDesktopSettings();
+        const saved = await saveDesktopSettings({ ...cur, resolution: body.resolution });
+        const xpra = await xpraStatus();
+        if (xpra.status !== 'up') {
+          return json(res, 200, { ok: true, settings: saved, applied: 'pending', reason: 'Xpra is down — saved; applies when polymath-xpra next starts with this size.' });
+        }
+        if (body.apply === 'restart') {
+          await restartXpra(body.resolution, saved.dpi);
+          const liveSize = await xpraLiveSize();
+          return json(res, 200, { ok: true, settings: saved, applied: 'restarted', live_size: liveSize, note: 'polymath-xpra restarted — every open app window closed with the old X server.' });
+        }
+        // Live attempt: only if `xpra control help` lists a resize
+        // command. xpra 7 does not — so this normally falls through
+        // to pending, with the exact reason, never a fake live claim.
+        const help = await xpraControlHelp();
+        const liveCmd = (help.split('\n').map((l) => l.trim()).find((l) => /^(resize|desktop-size|randr|set.*resolution)/i.test(l)) || '').split(/\s+/)[0] || null;
+        if (liveCmd) {
+          const r = await nerdctl(['exec', 'polymath-xpra', 'xpra', 'control', ':100', liveCmd, body.resolution], { timeout: 30000 });
+          if (r.ok) {
+            const liveSize = await xpraLiveSize();
+            if (liveSize === body.resolution) {
+              return json(res, 200, { ok: true, settings: saved, applied: 'live', live_size: liveSize, via: `xpra control :100 ${liveCmd}` });
+            }
+          }
+          return json(res, 200, { ok: true, settings: saved, applied: 'pending', reason: `live command ${liveCmd} ran but the session still reports ${await xpraLiveSize() || 'unknown'} — saved; restart applies it.`, detail: (r.stderr || r.error || '').trim().slice(0, 300) });
+        }
+        return json(res, 200, { ok: true, settings: saved, applied: 'pending', reason: 'No live resize command in `xpra control :100 help` (xpra 7): the Xvfb screen size is fixed at server start. Saved — tap "Restart screen" to apply now, or it applies on the next xpra start.' });
+      } catch (e) {
+        return errJson(res, 503, 'resolution change failed', e.message);
+      }
+    }
+    const scaleMatch = p.match(/^\/api\/desktop\/display\/scaling$/);
+    if (method === 'POST' && scaleMatch) {
+      try {
+        const parsed = await readJsonBodySafe(req);
+        if (!parsed.ok) return errJson(res, 400, 'invalid JSON body', parsed.error);
+        const body = parsed.body || {};
+        const cur = await loadDesktopSettings();
+        const next = { ...cur };
+        if (body.scaling !== undefined) {
+          if (!DESKTOP_SCALINGS.includes(Number(body.scaling))) return errJson(res, 400, 'unknown scaling', `${body.scaling} — offered: ${DESKTOP_SCALINGS.join(', ')}`);
+          next.scaling = Number(body.scaling);
+        }
+        if (body.dpi !== undefined) {
+          if (!DESKTOP_DPIS.includes(Number(body.dpi))) return errJson(res, 400, 'unknown dpi', `${body.dpi} — offered: ${DESKTOP_DPIS.join(', ')}`);
+          next.dpi = Number(body.dpi);
+        }
+        const saved = await saveDesktopSettings(next);
+        if (body.dpi !== undefined && body.apply === 'restart') {
+          const xpra = await xpraStatus();
+          if (xpra.status !== 'up') {
+            return json(res, 200, { ok: true, settings: saved, applied: 'pending', reason: 'Xpra is down — DPI saved; applies when polymath-xpra next starts.' });
+          }
+          await restartXpra(saved.resolution, saved.dpi);
+          return json(res, 200, { ok: true, settings: saved, applied: 'restarted', note: 'polymath-xpra restarted with the new DPI — every open app window closed with the old X server.' });
+        }
+        return json(res, 200, {
+          ok: true, settings: saved,
+          applied: 'browser',
+          note: 'Scaling % is a browser-only zoom (CSS transform on the screen layer) — the Xpra session is unchanged. DPI is start-time only (--dpi, man: apps read it at startup): saved, applies on the next xpra restart.',
+        });
+      } catch (e) {
+        return errJson(res, 503, 'scaling change failed', e.message);
+      }
+    }
+
     // ---- app launcher (gui-design §2.6) — UN-GATED for desktop apps.
     // The 409 gate is removed ONLY for the catalog apps (same catalog,
     // same launch path as /api/desktop/apps/<id>/launch); non-catalog
@@ -3646,6 +3936,7 @@ async function handle(req, res) {
       const runCommand = body.run_command || det.run_command || null;
       const params = {
         appId, method: 'github', kind, port: body.port ?? det.port ?? null, runCommand,
+        entrypoint: det.entrypoint || null,
         repoUrl: det.repo_url, owner: det.owner, repo: det.repo, commit: det.commit, build: det.build,
         fromLine: det.from_line, releaseAsset: (det.build === 'deb' && det.release_assets && det.release_assets[0]) || null,
         source: det.repo_url, sourceDetail: `${det.owner}/${det.repo}@${det.commit}`,
@@ -3889,6 +4180,25 @@ async function handle(req, res) {
 // breakdown — total disk comes from host df (see /api/status).
 // `nerdctl stats --no-stream` with several names, or with no name,
 // hangs on this VM too — one name per call, 8 s timeout each.
+//
+// /proc FALLBACK (2026-12-27, design decision): options (a) host
+// cgroup mount and (b) containerd stats-path fix are both dead on
+// this VM — `echo +cpu > /sys/fs/cgroup/cgroup.subtree_control`
+// fails (read-only /sys, no permission), cgroup.controllers is empty,
+// and the container processes are not even in per-container cgroups
+// (they sit in system.slice/containerd.service). So when the nerdctl
+// row is unusable, the sampler reads the kernel counters directly
+// from /proc (analyticsProcTree): utime+stime deltas → CPU %,
+// VmRSS summed over the container's process tree → RAM, PIDs from
+// the tree size, /proc/<pid>/io read/write_bytes → block I/O. All
+// real kernel numbers, never invented; CPU needs two samples (the
+// first sample after boot reports mem/pids/block and cpu null).
+// Network stays null on the VM: host networking shares one netns,
+// so /proc/<pid>/net/dev is host-wide and cannot be attributed to a
+// container. nerdctl stats stays primary — on the laptop it works and
+// /proc is never consulted, so laptop behaviour is unchanged.
+// stats_source on each snapshot row says which path produced it:
+// 'nerdctl' | 'proc' | null.
 const ANALYTICS_FILE = path.join(STATE_DIR, 'analytics.json');
 const ANALYTICS_INTERVAL_MS = 30000;
 const ANALYTICS_MAX_SAMPLES = 2880; // 30 s x 2880 = 24 h of history
@@ -3917,6 +4227,64 @@ function analyticsNormalizeImage(ref) {
   // "docker.io/library/nginx:latest" → "nginx:latest";
   // "docker.io/polymath/runtime:node-22" → "polymath/runtime:node-22".
   return String(ref || '').replace(/^docker\.io\/library\//, '').replace(/^docker\.io\//, '');
+}
+// --- /proc fallback (see HONESTY RULE above) ---
+// Linux x86_64 USER_HZ is 100 ticks/s; page size 4096 B.
+const PROC_CLK_TCK = 100;
+const PROC_PAGE_BYTES = 4096;
+const PROC_NCPU = os.cpus().length || 1;
+const analyticsProcPrev = new Map(); // name -> { ticks, t } (for CPU deltas)
+const analyticsProcSource = new Map(); // name -> 'nerdctl' | 'proc' | null
+// nerdctl stats probe backoff: on a host where stats never yields a
+// usable row (this VM), one call per running container per round costs
+// ~8 s per container (timeout kill) and stretches the 30 s round to
+// ~80 s. After 2 consecutive rounds with zero usable rows, skip the
+// nerdctl call for the next 9 rounds (~4.5 min) and rely on /proc;
+// then probe again. On the laptop stats works, so this never triggers.
+let analyticsStatsBadRounds = 0;
+let analyticsStatsSkipUntil = 0;
+async function analyticsProcTree(pid) {
+  // Sum kernel counters over a container's whole process tree:
+  // { ticks, rssBytes, readBytes, writeBytes, pids } or null when the
+  // init PID is gone/unreadable. /proc/<pid>/stat fields are read
+  // after the last ')' (comm may contain spaces/parens): f[11]=utime,
+  // f[12]=stime, f[21]=rss pages. Unreadable children are skipped,
+  // never fatal — a partial tree still beats no data, and the counts
+  // stay real (they are sums of what the kernel reported).
+  const seen = new Set();
+  const queue = [pid];
+  let ticks = 0, rss = 0, readBytes = 0, writeBytes = 0, count = 0;
+  while (queue.length) {
+    const p = queue.shift();
+    if (seen.has(p)) continue;
+    seen.add(p);
+    let stat;
+    try { stat = await fsp.readFile(`/proc/${p}/stat`, 'utf8'); } catch { continue; }
+    const close = stat.lastIndexOf(')');
+    if (close === -1) continue;
+    const f = stat.slice(close + 2).split(' ');
+    const ut = Number(f[11] || 0), st = Number(f[12] || 0), rssPages = Number(f[21] || 0);
+    if (!Number.isFinite(ut) || !Number.isFinite(st) || !Number.isFinite(rssPages)) continue;
+    ticks += ut + st;
+    rss += rssPages * PROC_PAGE_BYTES;
+    count++;
+    try {
+      const io = await fsp.readFile(`/proc/${p}/io`, 'utf8');
+      const mR = io.match(/^read_bytes:\s*(\d+)/m);
+      const mW = io.match(/^write_bytes:\s*(\d+)/m);
+      if (mR) readBytes += Number(mR[1]);
+      if (mW) writeBytes += Number(mW[1]);
+    } catch { /* /proc/<pid>/io unreadable — counters stay partial */ }
+    try {
+      const kids = await fsp.readFile(`/proc/${p}/task/${p}/children`, 'utf8');
+      for (const k of kids.trim().split(/\s+/)) {
+        const n = Number(k);
+        if (n > 0) queue.push(n);
+      }
+    } catch { /* no children file — leaf process */ }
+  }
+  if (!count) return null;
+  return { ticks, rssBytes: rss, readBytes, writeBytes, pids: count };
 }
 async function analyticsLoad() {
   try {
@@ -3953,32 +4321,54 @@ async function analyticsSample() {
       if (b != null) sizeByImage.set(analyticsNormalizeImage(im.repository + ':' + im.tag), b);
     }
     // One inspect call for ALL running containers: uptime, restarts, limit.
+    // If the bulk call fails (one name vanished mid-round makes the
+    // whole call fail), retry per container so one bad name cannot
+    // poison the rest — without inspect there is no PID, and without
+    // the PID the /proc fallback has nothing to read.
     const inspByName = new Map();
+    const inspAdd = (arr, fallbackName) => {
+      for (const c of (Array.isArray(arr) ? arr : [])) {
+        const name = String(c.Name || '').replace(/^\//, '') || fallbackName;
+        if (!name) continue;
+        const started = c.State && c.State.StartedAt ? Date.parse(c.State.StartedAt) : null;
+        inspByName.set(name, {
+          uptime_s: started ? Math.max(0, Math.round((t - started) / 1000)) : null,
+          restarts: typeof c.RestartCount === 'number' ? c.RestartCount : null,
+          mem_limit_b: c.HostConfig && typeof c.HostConfig.Memory === 'number' && c.HostConfig.Memory > 0 ? c.HostConfig.Memory : null,
+          pid: c.State && typeof c.State.Pid === 'number' && c.State.Pid > 0 ? c.State.Pid : null,
+        });
+      }
+    };
     if (running.length) {
+      let bulkOk = false;
       const r = await nerdctl(['inspect', ...running.map((c) => c.name)], { timeout: 15000 }).catch(() => null);
       if (r && r.ok) {
-        try {
-          for (const c of JSON.parse(r.stdout)) {
-            const name = String(c.Name || '').replace(/^\//, '');
-            const started = c.State && c.State.StartedAt ? Date.parse(c.State.StartedAt) : null;
-            inspByName.set(name, {
-              uptime_s: started ? Math.max(0, Math.round((t - started) / 1000)) : null,
-              restarts: typeof c.RestartCount === 'number' ? c.RestartCount : null,
-              mem_limit_b: c.HostConfig && typeof c.HostConfig.Memory === 'number' && c.HostConfig.Memory > 0 ? c.HostConfig.Memory : null,
-            });
-          }
-        } catch { /* inspect output unparsable — uptime/restarts stay null */ }
+        try { inspAdd(JSON.parse(r.stdout)); bulkOk = inspByName.size > 0; }
+        catch { /* unparsable — fall through to per-container */ }
+      }
+      if (!bulkOk) {
+        for (const c of running) {
+          const rr = await nerdctl(['inspect', c.name], { timeout: 8000 }).catch(() => null);
+          if (rr && rr.ok) { try { inspAdd(JSON.parse(rr.stdout), c.name); } catch { /* skip this one */ } }
+        }
       }
     }
     // One stats call per running container (multi-name hangs on this VM).
+    // Skipped while the backoff window is active (see above).
+    const skipNerdctlStats = Date.now() < analyticsStatsSkipUntil;
+    let usableRows = 0;
     const cSamples = {};
     for (const c of running) {
       const insp = inspByName.get(c.name) || {};
       let row = null;
-      const r = await nerdctl(['stats', '--no-stream', c.name], { timeout: ANALYTICS_STATS_TIMEOUT_MS }).catch(() => null);
-      if (r && r.ok) row = parseStatsTable(r.stdout).find((x) => x.name === c.name) || null;
+      if (!skipNerdctlStats) {
+        const r = await nerdctl(['stats', '--no-stream', c.name], { timeout: ANALYTICS_STATS_TIMEOUT_MS }).catch(() => null);
+        if (r && r.ok) row = parseStatsTable(r.stdout).find((x) => x.name === c.name) || null;
+      }
       const usable = analyticsStatsUsable(row);
+      if (usable) usableRows++;
       let cpu = null, memUsed = null, memLimit = insp.mem_limit_b ?? null, net = [null, null], blk = [null, null], pids = null;
+      let source = null;
       if (usable) {
         cpu = parsePercent(row.cpu);
         if (typeof row.mem === 'string' && row.mem.includes('/')) {
@@ -3990,9 +4380,42 @@ async function analyticsSample() {
         net = analyticsParseIO(row.netIO);
         blk = analyticsParseIO(row.blockIO);
         pids = row.pids !== undefined && row.pids !== '' ? Number(row.pids) : null;
+        source = 'nerdctl';
+      } else if (insp.pid) {
+        // /proc fallback (VM: nerdctl stats has no usable row — see
+        // HONESTY RULE). Net stays null: host networking shares one
+        // netns, so per-container net cannot be attributed here.
+        const proc = await analyticsProcTree(insp.pid).catch(() => null);
+        if (proc) {
+          memUsed = proc.rssBytes;
+          pids = proc.pids;
+          blk = [proc.readBytes, proc.writeBytes];
+          const prev = analyticsProcPrev.get(c.name);
+          if (prev) {
+            const dt = (t - prev.t) / 1000;
+            // A smaller tick total means the container restarted since
+            // the last sample (counters reset) — no delta this round.
+            if (dt > 0 && proc.ticks >= prev.ticks) cpu = ((proc.ticks - prev.ticks) / PROC_CLK_TCK) / dt / PROC_NCPU * 100;
+          }
+          analyticsProcPrev.set(c.name, { ticks: proc.ticks, t });
+          source = 'proc';
+        }
       }
+      analyticsProcSource.set(c.name, source);
       cSamples[c.name] = [cpu, memUsed, memLimit, net[0], net[1], blk[0], blk[1], pids, insp.uptime_s ?? null, insp.restarts ?? null,
         sizeByImage.get(analyticsNormalizeImage(c.image)) ?? null];
+    }
+    // Drop CPU-delta state for containers that stopped.
+    for (const name of [...analyticsProcPrev.keys()]) if (!cSamples[name]) { analyticsProcPrev.delete(name); analyticsProcSource.delete(name); }
+    // Backoff bookkeeping: a round with running containers but zero
+    // usable nerdctl rows counts as bad; two in a row arms the skip.
+    if (!skipNerdctlStats) {
+      if (running.length && usableRows === 0) analyticsStatsBadRounds++;
+      else analyticsStatsBadRounds = 0;
+      if (analyticsStatsBadRounds >= 2) {
+        analyticsStatsSkipUntil = Date.now() + 9 * ANALYTICS_INTERVAL_MS;
+        analyticsStatsBadRounds = 0;
+      }
     }
     const sample = {
       t,
@@ -4025,6 +4448,7 @@ function analyticsLatestRow(name, sample) {
     net_rx_bytes: s[3], net_tx_bytes: s[4], block_read_bytes: s[5], block_write_bytes: s[6],
     pids: s[7], uptime_s: s[8], restarts: s[9], image_bytes: s[10],
     stats_available: s[0] != null || s[1] != null || s[7] != null,
+    stats_source: analyticsProcSource.get(name) || null,
     stats_na_reason: (s[0] == null && s[1] == null && s[7] == null) ? ANALYTICS_STATS_NA_REASON : null,
   };
 }
@@ -4052,6 +4476,7 @@ async function analyticsRoute(req, res, method, p, url) {
         restarts: live ? live.restarts : null,
         image_bytes: live ? live.image_bytes : null,
         stats_available: live ? live.stats_available : false,
+        stats_source: live ? live.stats_source : null,
         stats_na_reason: live ? live.stats_na_reason : ANALYTICS_STATS_NA_REASON,
       };
     });

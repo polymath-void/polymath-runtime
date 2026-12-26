@@ -1174,6 +1174,7 @@ dashboard **test image on a test port (e.g. :8899), never production
 1. **Q-SS1 — Hub pulls (D-SS3):** allow Docker Hub pulls for user apps
    as designed, restrict method (d) to a curated allowlist, or refuse
    Hub pulls entirely? (The build does not start until he answers.)
+   **ANSWERED 2026-12-27: ALLOW** — Hub pulls allowed as designed.
 2. **Q-SS2 — Where does the Install screen live?** Simple view top
    (D-SS1), or its own top-level view next to Simple / Advanced /
    Launcher / Desktop? If he reshapes Simple, the Install screen moves

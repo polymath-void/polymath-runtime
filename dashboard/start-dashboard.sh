@@ -85,11 +85,29 @@ case "$MODE" in
     # (2026-12-25 14:16) — that is why this is now a code fix, not a
     # host-side symlink. /opt/polymath-runtime is still mounted (other
     # things reference it) but POLYMATH_HOME no longer points to it.
+    # /run/buildkit mount (2026-12-26, self-service install fix): the
+    # dashboard's install builds run `prun build --app` INSIDE this
+    # container, and prun's buildctl talks to buildkitd on the host
+    # socket /run/buildkit/buildkitd.sock. Without this mount no image
+    # build works from inside the container ("no buildkit host is
+    # available"). The container only mounts /run/containerd without it.
+    # Proxy env passthrough (2026-12-26, same fix): the server's
+    # hasEgressProxy() decides the VM .deb-closure path vs the direct-apt
+    # path, the apt probe passes proxy through from this container's
+    # env, and git clone / curl inside the container need the proxy to
+    # reach the internet through the VM egress proxy. Without these the
+    # server thinks the host has direct internet and uses apt-direct,
+    # which dies with proxy 407 in the build. The credential is NOT
+    # baked into the image — it is run-time container env only
+    # (owner-only, tailnet-only), and server.mjs masks proxy values in
+    # job logs (maskSecrets). The design's no-secret rule is about
+    # generated Dockerfiles/images (build args -> layers), not this.
     exec env NERDCTL_TOML="$NERDCTL_TOML" "$NERDCTL" --namespace moby run -d --name polymath-dashboard \
       --network host \
       --user root \
       --cap-add SYS_ADMIN \
       -v /run/containerd:/run/containerd \
+      -v /run/buildkit:/run/buildkit \
       -v "$PROJECT/resources/runtime:/opt/engine:ro" \
       -v "$PROJECT:/opt/polymath-runtime:ro" \
       -v "$PROJECT/dashboard/state:/app/state" \
@@ -103,6 +121,12 @@ case "$MODE" in
       -e NERDCTL_BIN=/opt/engine/bin/nerdctl \
       -e NERDCTL_TOML=$PROJECT/engine/adapters/sandbox-vm/nerdctl.toml \
       -e PRUN_BIN=/usr/local/bin/prun \
+      -e HTTP_PROXY="${HTTP_PROXY:-}" \
+      -e HTTPS_PROXY="${HTTPS_PROXY:-}" \
+      -e http_proxy="${http_proxy:-}" \
+      -e https_proxy="${https_proxy:-}" \
+      -e NO_PROXY="${NO_PROXY:-}" \
+      -e no_proxy="${no_proxy:-}" \
       -e PORT=8888 \
       polymath/dashboard:1
     ;;

@@ -237,9 +237,15 @@ Safe to run twice: engine/buildkit starters no-op when running, and every
 containerd stopped (SIGTERM ignored, needed SIGKILL), `rm -rf
 /var/lib/nerdctl /etc/cni/net.d`, home state untouched — then ONLY
 `bash restore.sh`, nothing else by hand. Result: all 4 services 200
-(xpra :10000, nginx :80, docker-demo :3000, dashboard :8888/api/health)
+(xpra :10000, nginx :80, docker-demo :3002, dashboard :8888/api/health)
 in ~44 min. All 4 images were confirmed in the home content store
 (`ctr -n moby images ls`) before the wipe, so a recreate was safe.
+
+**Port change (2026-12-27):** docker-demo moved :3000 → :3002. :3000 is
+the PodConnect Hub (live-hub, Caddy :8080/hub/ → 127.0.0.1:3000) and :3001
+is the Pitch frontend — the demo must not fight production for a port.
+server.js reads PORT (default 3002); services/docker-demo.sh passes
+`-e PORT=3002`; restore.sh verifies :3002.
 
 **Timing:** ~45 min on a loaded box is normal, mostly the dashboard
 rebuild (~1146 s build + ~658 s unpack on a box at load ~9 with other

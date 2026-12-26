@@ -610,6 +610,16 @@ change — NOT presented as his answers):
 
 Questions ONLY he can answer (do not invent his answers):
 
+**ANSWERED 2026-12-27 (blanket "yes" — approved per the design recommendations):**
+- Q1: Linux default theme (D1).
+- Q2: Yes — strip xpra/xvfb out of the Firefox image, draw on the shared session.
+- Q3: xterm for v1 (light); terminal opens at Desktop-view open.
+- Q4: No extra heavy apps in v1 — VS Code stays v2, media player stays out (sound off in Xpra v1).
+- Q5: Taskbar bottom for both themes (D2).
+- Q6: Minimize behaviour acceptable for v1 (Xpra's own button + taskbar restore if the V3 probe proves out).
+- Q7: Phone is for launching + task manager only, not full desktop use.
+- Q8: Yes — runtime autostarts at login (autostart entry, .deb-owned).
+
 1. **Q1 — Default theme:** Linux or Windows 11 on first open?
    (Recommendation: Linux, D1.)
 2. **Q2 — The §0 rewire:** if Firefox still self-hosts its Xpra

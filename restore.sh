@@ -72,13 +72,13 @@ verify() {
 
 verify "xpra"     "http://127.0.0.1:10000/"            || fail=1
 verify "nginx"    "http://127.0.0.1:80/"               || fail=1
-verify "docker-demo" "http://127.0.0.1:3000/"         || fail=1
+verify "docker-demo" "http://127.0.0.1:3002/"         || fail=1
 verify "dashboard" "http://127.0.0.1:8888/api/health" || fail=1
 
 END=$(date +%s)
 ELAPSED=$(( (END - START) / 60 ))
 if [ "$fail" -eq 0 ]; then
-  echo "restore.sh: SUMMARY: all 4 services 200 (xpra :10000, nginx :80, docker-demo :3000, dashboard :8888) in ~${ELAPSED} min"
+  echo "restore.sh: SUMMARY: all 4 services 200 (xpra :10000, nginx :80, docker-demo :3002, dashboard :8888) in ~${ELAPSED} min"
   exit 0
 else
   echo "restore.sh: SUMMARY: RESTORE FAILED — one or more services did not answer 200 (see FAIL lines above), elapsed ~${ELAPSED} min" >&2

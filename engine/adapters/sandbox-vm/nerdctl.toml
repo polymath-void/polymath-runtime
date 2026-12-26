@@ -8,6 +8,14 @@
 # in /proc/net/unix but no directory entry visible to a new shell),
 # while /run is shared. Root/state stay in the workspace so the engine
 # data survives VM restarts. CNI plugins ship in resources/runtime/cni/bin.
+#
+# FIX (2026-12-27): our socket is polymath.sock, NOT containerd.sock.
+# The system containerd (/usr/bin/containerd, for the PodPitch/live-projects
+# stack) owns the default /run/containerd/containerd.sock — when it started
+# it unlinked ours and stole the path, so nerdctl talked to the WRONG
+# containerd (wrong images, system runc -> keyring EPERM on new starts).
+# Two containerds, two sockets. `address` below is what nerdctl dials.
+address = "/run/containerd/polymath.sock"
 namespace = "moby"
 snapshotter = "native"
 cgroup_manager = "cgroupfs"

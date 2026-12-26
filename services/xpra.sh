@@ -17,6 +17,7 @@ NERDCTL="$PROJECT/resources/runtime/bin/nerdctl"
 export NERDCTL_TOML="$PROJECT/engine/adapters/sandbox-vm/nerdctl.toml"
 export PATH="$PROJECT/resources/runtime/bin:$PATH"
 
+"$PROJECT/services/_clean-stale-name.sh" polymath-xpra || true
 "$NERDCTL" --namespace moby rm -f polymath-xpra >/dev/null 2>&1 || true
 "$NERDCTL" --namespace moby run -d --name polymath-xpra \
   --network host \

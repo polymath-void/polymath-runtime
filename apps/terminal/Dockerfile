@@ -18,12 +18,13 @@
 #   against bookworm Packages.gz; libc6/libmd0/zlib1g already in base).
 #   Source: deb.debian.org bookworm.
 FROM polymath/runtime:base-bookworm
+USER root
 COPY debs/ /tmp/debs/
 RUN dpkg -i /tmp/debs/*.deb && rm -rf /tmp/debs
 # xterm needs a writable HOME. The VM base image is a minimal minbase
 # with NO `polymath` user (Firefox's identical chown line only ever
 # built on the laptop's proper minbase) — create the user first.
-RUN useradd -m -s /bin/bash polymath && chown -R polymath:polymath /home/polymath
+RUN id -u polymath >/dev/null 2>&1 || useradd -m -s /bin/bash polymath; chown -R polymath:polymath /home/polymath
 COPY start.sh /usr/local/bin/start-terminal.sh
 # 755, not +x: the workspace file copies in as 660, so `chmod +x` leaves
 # 771 (no read for "other") and USER polymath then gets EACCES executing
