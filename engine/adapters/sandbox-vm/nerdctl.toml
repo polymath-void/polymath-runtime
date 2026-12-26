@@ -12,3 +12,12 @@ namespace = "moby"
 snapshotter = "native"
 cgroup_manager = "cgroupfs"
 cni_path = "/home/hatch/workspace/projects/polymath-docker/resources/runtime/cni/bin"
+# FIX-B (2026-12-26): nerdctl's own state lives under the project (home/btrfs,
+# survives VM restarts) instead of /var/lib/nerdctl (overlay, wiped on reboot).
+# Knob verified live: `data_root` in this toml AND the --data-root flag both
+# make nerdctl create <root>/1935db59/containers (scratch test 2026-12-26).
+# Same for the CNI config: cni_netconfpath verified live (network ls showed
+# FILE=<that dir>/nerdctl-bridge.conflist). The bridge conflist itself was
+# copied from /etc/cni/net.d into state/cni/net.d/ on 2026-12-26.
+data_root = "/home/hatch/workspace/projects/polymath-docker/state/nerdctl"
+cni_netconfpath = "/home/hatch/workspace/projects/polymath-docker/state/cni/net.d"

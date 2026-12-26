@@ -95,7 +95,7 @@ case "$MODE" in
       -v "$PROJECT/dashboard/state:/app/state" \
       -v "$HOME/workspace/projects:/workspace/projects" \
       -v "$HOME/workspace/projects:/home/hatch/workspace/projects" \
-      -v /var/lib/nerdctl:/var/lib/nerdctl \
+      -v "$PROJECT/state/nerdctl:/var/lib/nerdctl" \
       -v "$HOME/bin/prun:/usr/local/bin/prun:ro" \
       -e POLYMATH_HOME=$PROJECT \
       -e PROJECTS_DIR=/workspace/projects \

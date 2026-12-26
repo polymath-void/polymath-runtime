@@ -19,6 +19,18 @@ export NERDCTL_TOML="$PROJECT/engine/adapters/sandbox-vm/nerdctl.toml"
 export PATH="$BIN:$PATH"
 
 mkdir -p "$STATE/root" "$STATE/state" /run/containerd
+# FIX-B (2026-12-26): wipe-prone paths, recreated at every engine start.
+# nerdctl state + CNI config now live under the project (see nerdctl.toml
+# data_root / cni_netconfpath); /opt/cni/bin is still referenced by
+# containerd's CRI defaults, so re-create it as symlinks to the persisted
+# plugin binaries. If the home CNI conflist is ever missing but the old
+# /etc copy survived, copy it in (belt & braces — nerdctl regenerates the
+# bridge conflist on first bridge use anyway).
+mkdir -p "$PROJECT/state/nerdctl" "$PROJECT/state/cni/net.d" /opt/cni/bin
+for p in "$RUNTIME/cni/bin/"*; do ln -sf "$p" "/opt/cni/bin/$(basename "$p")"; done
+if [ ! -f "$PROJECT/state/cni/net.d/nerdctl-bridge.conflist" ] && [ -f /etc/cni/net.d/nerdctl-bridge.conflist ]; then
+    cp /etc/cni/net.d/nerdctl-bridge.conflist "$PROJECT/state/cni/net.d/"
+fi
 
 if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
     echo "containerd already running (pid $(cat "$PIDFILE"))"

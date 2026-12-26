@@ -1506,7 +1506,7 @@ async function diskPrecheck(needLabel) {
   if (free < DISK_MIN_FREE_BYTES) throw new Error(`Not enough disk — ${(Math.round(free / 1e8) / 10)} GB free, this install needs about ${needLabel}. Free space or prune first.`);
 }
 async function assertBaseImageBuilt(image) {
-  const r = await nerdctl(['images', '-q', image], { timeout: 30000 });
+  const r = await nerdctl(['images', '-q', image], { timeout: 60000 });
   if (!r.ok || !r.stdout.trim()) throw new Error(`base image ${image} is not built yet — build it from Maintenance first`);
 }
 
@@ -1522,7 +1522,7 @@ function probeArgv(script, args, mounts) {
   a.push('polymath/runtime:base-bookworm', 'sh', '-c', script, 'sh', ...(args || []));
   return a;
 }
-async function probeCapture(script, args, { timeoutMs = 180000, mounts = null } = {}) {
+async function probeCapture(script, args, { timeoutMs = 300000, mounts = null } = {}) {
   return execFileAsync(NERDCTL_BIN, ['--namespace', NERDCTL_NS, ...probeArgv(script, args, mounts)], { timeout: timeoutMs, env: nerdctlEnv });
 }
 async function probeStream(jobId, script, args, { timeoutMs = 600000, mounts = null } = {}) {
@@ -1533,18 +1533,18 @@ function parsePolicyCandidate(text) {
   return m ? m[1] : null;
 }
 async function aptPolicy(pkg) {
-  const r = await probeCapture('apt-get update -qq\napt-cache policy "$1"', [pkg], { timeoutMs: 180000 });
+  const r = await probeCapture('apt-get update -qq\napt-cache policy "$1"', [pkg], { timeoutMs: 300000 });
   if (!r.ok) throw new Error(`apt probe failed: ${(r.stderr || r.error || '').trim().split('\n').slice(-3).join(' ')}`);
   return { candidate: parsePolicyCandidate(r.stdout), raw: r.stdout };
 }
 async function aptMadison(pkg) {
-  const r = await probeCapture('apt-get update -qq\napt-cache madison "$1"', [pkg], { timeoutMs: 180000 });
+  const r = await probeCapture('apt-get update -qq\napt-cache madison "$1"', [pkg], { timeoutMs: 300000 });
   if (!r.ok) throw new Error('apt probe failed');
   return r.stdout.split('\n').map((l) => { const m = l.match(/^\s*\S+\s*\|\s*(\S+)\s*\|/); return m ? m[1] : null; }).filter(Boolean);
 }
 async function aptSearch(q) {
   const script = 'apt-get update -qq\napt-cache search --names-only "$1" | head -10 > /tmp/s.txt\nwhile IFS= read -r line; do\n  n=${line%% *}\n  d=${line#* - }\n  v=$(apt-cache policy "$n" | sed -n \'s/^  Candidate: //p\' | head -1)\n  printf \'%s\\t%s\\t%s\\n\' "$n" "$v" "$d"\ndone < /tmp/s.txt';
-  const r = await probeCapture(script, [q], { timeoutMs: 180000 });
+  const r = await probeCapture(script, [q], { timeoutMs: 300000 });
   if (!r.ok) throw new Error(`apt search failed: ${(r.stderr || r.error || '').trim().split('\n').slice(-3).join(' ')}`);
   return r.stdout.split('\n').filter(Boolean).map((line) => {
     const [name, version, ...rest] = line.split('\t');
@@ -1554,7 +1554,7 @@ async function aptSearch(q) {
 async function dpkgDebInfo(file) {
   const r = await execFileAsync('dpkg-deb', ['--info', file], { timeout: 30000 });
   if (!r.ok) return { ok: false, error: (r.stderr || r.error || 'dpkg-deb failed').trim().split('\n').slice(-2).join(' ') };
-  const get = (k) => { const m = r.stdout.match(new RegExp('^' + k + ':\\s*(.+)$', 'm')); return m ? m[1].trim() : null; };
+  const get = (k) => { const m = r.stdout.match(new RegExp('^\\s*' + k + ':\\s*(.+)$', 'm')); return m ? m[1].trim() : null; };
   return { ok: true, package: get('Package'), version: get('Version'), arch: get('Architecture'), depends: get('Depends'), description: get('Description') };
 }
 
@@ -1978,24 +1978,24 @@ async function verifyCli(ctx) {
   const p = ctx.job.params;
   const image = p.image;
   if (p.binary) {
-    const r = await nerdctl(['run', '--rm', '--network', 'host', image, 'sh', '-c', 'command -v "$1" >/dev/null || exit 1', 'sh', p.binary], { timeout: 120000 });
+    const r = await nerdctl(['run', '--rm', '--network', 'host', image, 'sh', '-c', 'command -v "$1" >/dev/null || exit 1', 'sh', p.binary], { timeout: 180000 });
     if (!r.ok) throw new Error(`The build finished but the program '${p.binary}' is not in the image — the build output is somewhere else. See the full log.`);
     await appendJobLog(ctx.job.id, `verify: ${p.binary} found in ${image}\n`);
   } else if (p.dockerTemplate === 'node') {
-    const r = await nerdctl(['run', '--rm', '--network', 'host', image, 'sh', '-c', 'test -f /app/package.json'], { timeout: 120000 });
+    const r = await nerdctl(['run', '--rm', '--network', 'host', image, 'sh', '-c', 'test -f /app/package.json'], { timeout: 180000 });
     if (!r.ok) throw new Error('The build finished but /app/package.json is not in the image. See the full log.');
     await appendJobLog(ctx.job.id, 'verify: /app/package.json present in the image\n');
   } else {
     // No known binary (e.g. a repo Dockerfile with a multi-word CMD):
     // run the image's default command briefly — exit 0, or still
     // running at the deadline, counts as a pass.
-    const r = await nerdctl(['run', '--rm', '--network', 'host', image], { timeout: 30000 });
+    const r = await nerdctl(['run', '--rm', '--network', 'host', image], { timeout: 180000 });
     if (!r.ok && r.error && /timed out/i.test(r.error)) { await appendJobLog(ctx.job.id, 'verify: image default command still running after 30 s — counts as a pass\n'); return; }
     if (!r.ok) throw new Error(`The built image exits immediately: ${(r.stderr || '').trim().split('\n').slice(-3).join(' ')}`);
     await appendJobLog(ctx.job.id, 'verify: image default command exited 0\n');
   }
   if (p.package) {
-    const r2 = await nerdctl(['run', '--rm', '--network', 'host', image, 'sh', '-c', 'dpkg-query -W "$1" >/dev/null 2>&1', 'sh', p.package], { timeout: 120000 });
+    const r2 = await nerdctl(['run', '--rm', '--network', 'host', image, 'sh', '-c', 'dpkg-query -W "$1" >/dev/null 2>&1', 'sh', p.package], { timeout: 180000 });
     if (!r2.ok) throw new Error(`dpkg says package '${p.package}' is not installed in the image.`);
     await appendJobLog(ctx.job.id, `verify: dpkg shows ${p.package} installed\n`);
   }
@@ -2006,7 +2006,7 @@ async function verifyServer(ctx) {
   await nerdctl(['rm', '-f', name], { timeout: 30000 });
   const runArgs = ['run', '-d', '--name', name, '--network', 'host', p.image];
   if (p.runCommand) runArgs.push('sh', '-c', p.runCommand);
-  const r = await nerdctl(runArgs, { timeout: 60000 });
+  const r = await nerdctl(runArgs, { timeout: 180000 });
   if (!r.ok) throw new Error(`The container would not start: ${(r.stderr || '').trim().split('\n').slice(-3).join(' ')}`);
   try {
     if (p.port) {
@@ -2032,7 +2032,7 @@ async function verifyGui(ctx) {
   const args = ['run', '-d', '--name', container, '--network', 'host', '-v', 'polymath-xpra-sockets:/tmp/.X11-unix', '-e', 'DISPLAY=:100', '--memory', `${p.memoryMb || 512}m`];
   if (p.shmMb) args.push('--shm-size', `${p.shmMb}m`);
   args.push(p.image, p.program || p.runCommand);
-  const r = await nerdctl(args, { timeout: 60000 });
+  const r = await nerdctl(args, { timeout: 180000 });
   if (!r.ok) throw new Error(`The GUI container would not start: ${(r.stderr || '').trim().split('\n').slice(-3).join(' ')}`);
   try {
     if (xpraUp) {
