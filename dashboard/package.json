@@ -1,0 +1,1 @@
+{"description":"Polymath Runtime control plane — Node.js stdlib HTTP server + static vanilla-JS frontend. No dependencies.","engines":{"node":">=22"},"main":"server.mjs","name":"polymath-dashboard","scripts":{"start":"node server.mjs"},"type":"module","version":"0.1.1"}

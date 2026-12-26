@@ -1,0 +1,29 @@
+version: 1
+project: podconnect-hub
+
+runtime:
+  language: node
+  # version comes from package.json engines.node (>=22.5.0) -> node-22 (22.24.0)
+
+install:
+  command: "npm ci"
+
+build:
+  command: "npm run build"
+
+run:
+  command: "npm start"
+
+ports:
+  - container: 3000
+    host: 3000
+
+sandbox:
+  memory_mb: 512
+  cpu: 1.0
+  network: internal-only
+
+health:
+  http:
+    path: /
+    port: 3000

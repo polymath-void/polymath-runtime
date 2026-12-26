@@ -1,0 +1,8 @@
+version: 1
+command: "npm run build"
+timeout_s: 300
+checks:
+  - exit_code: 0
+  - http_200:
+      path: /
+      port: 3000

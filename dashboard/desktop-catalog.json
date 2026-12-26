@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "note": "Desktop app catalog — ONE place (desktop-environment-design.md §3, §4.2). Read by the dashboard server and served to the client. Each entry is a real X11 program in its own container, drawn on the shared Xpra screen (:100, display: xpra default, decision #53). Entries are added by the agent that builds the app; never remove an entry here to make room for another.",
+  "apps": [
+    {"id": "terminal", "name": "Terminal", "program": "xterm", "image": "polymath/apps/terminal:1", "container": "polymath-terminal", "memory_mb": 256, "icon": "terminal"},
+    {"id": "firefox", "name": "Firefox", "program": "firefox-esr", "image": "polymath/apps/firefox:1", "container": "polymath-firefox", "memory_mb": 2048, "shm_mb": 512, "icon": "firefox"},
+    {"id": "files", "name": "Files", "program": "thunar", "image": "polymath/apps/files:1", "container": "polymath-files", "memory_mb": 256, "icon": "folder"},
+    {"id": "editor", "name": "Text Editor", "program": "mousepad", "image": "polymath/apps/editor:1", "container": "polymath-editor", "memory_mb": 256, "icon": "document"},
+    {"id": "calculator", "name": "Calculator", "program": "gnome-calculator", "image": "polymath/apps/calculator:1", "container": "polymath-calculator", "memory_mb": 256, "icon": "calculator"},
+    {"id": "image-viewer", "name": "Image Viewer", "program": "ristretto", "image": "polymath/apps/image-viewer:1", "container": "polymath-image-viewer", "memory_mb": 256, "icon": "picture"},
+    {"id": "pdf", "name": "PDF Viewer", "program": "evince", "image": "polymath/apps/pdf:1", "container": "polymath-pdf", "memory_mb": 512, "icon": "pdf"}
+  ]
+}

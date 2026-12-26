@@ -1,0 +1,23 @@
+version: 1
+project: image-viewer
+# Desktop app (desktop-environment-design.md §3): real X11 program shown
+# on the shared Xpra screen (:100, display: xpra default — decision #53).
+# Build: `prun build --app` builds polymath/apps/image-viewer:1.
+runtime:
+  # Schema requires a language; it is NOT the app's runtime — the image
+  # pin below IS the resolution (resolve.rs image-only pin). The language
+  # only picks the dep-volume mount path, which an app image never uses.
+  language: node
+  image: polymath/apps/image-viewer:1
+run:
+  command: "/usr/local/bin/start-image-viewer.sh"
+sandbox:
+  memory_mb: 256
+  cpu: 1.0
+  pids: 256
+  network: internal-only
+  # GUI apps write config/cache to HOME, so the rootfs must be writable.
+  readonly_rootfs: false
+  cap_drop: ["NET_RAW", "MKNOD"]
+  # Quoted: unquoted `no` is boolean false in YAML 1.1 parsers.
+  restart: "no"

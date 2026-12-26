@@ -1,0 +1,315 @@
+/* Polymath Runtime — theme.css (2026-12-26 polish pass).
+   "Aurora dark": a distinctive visual language for an advanced Docker
+   system. Dark-first, glassy cards, gradient accents, glowing status.
+   Visual only — no behaviour lives here. Loaded AFTER style.css and
+   desktop.css so it wins for the shared views; every rule is scoped
+   away from #view-desktop (owned by the Desktop Vibe agent). */
+:root {
+  --pm-bg: #0a0c14;
+  --pm-bg-2: #0e1120;
+  --pm-glass: rgba(255, 255, 255, 0.045);
+  --pm-glass-strong: rgba(255, 255, 255, 0.07);
+  --pm-border: rgba(255, 255, 255, 0.09);
+  --pm-border-strong: rgba(255, 255, 255, 0.16);
+  --pm-text: #eef1f8;
+  --pm-muted: #9aa3b8;
+  --pm-accent: #7c5cff;
+  --pm-accent-2: #22d3ee;
+  --pm-grad: linear-gradient(135deg, #7c5cff 0%, #4f8cff 55%, #22d3ee 100%);
+  --pm-green: #34d399;
+  --pm-amber: #fbbf24;
+  --pm-red: #f87171;
+  --pm-grey: #8b93a5;
+  --pm-radius: 16px;
+  --pm-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+/* ---- Page background: deep space with aurora glows ---- */
+body {
+  background:
+    radial-gradient(900px 480px at 85% -10%, rgba(124, 92, 255, 0.22), transparent 60%),
+    radial-gradient(700px 420px at -10% 0%, rgba(34, 211, 238, 0.14), transparent 60%),
+    radial-gradient(800px 600px at 50% 115%, rgba(79, 140, 255, 0.12), transparent 60%),
+    var(--pm-bg);
+  background-attachment: fixed;
+  color: var(--pm-text);
+}
+
+/* ---- Header: brand row + live engine pill ---- */
+header {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02));
+  border-bottom: 1px solid var(--pm-border);
+  backdrop-filter: blur(14px);
+  padding: 18px 20px 14px;
+}
+.brand { display: flex; align-items: flex-start; gap: 14px; flex-wrap: wrap; }
+.brand-mark {
+  flex: 0 0 auto; width: 46px; height: 46px; border-radius: 13px;
+  background: var(--pm-grad);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 1.5rem; font-weight: 800; color: #fff;
+  box-shadow: 0 6px 20px rgba(124, 92, 255, 0.5);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.brand-text { flex: 1 1 220px; min-width: 0; }
+h1 { font-size: 1.55rem; letter-spacing: -0.02em; line-height: 1.15; }
+h1 .brand-accent {
+  background: var(--pm-grad);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.sub { color: var(--pm-muted); }
+
+/* Engine status pill, pushed to the right of the brand row. */
+.engine-line {
+  margin: 4px 0 0 auto; max-width: 520px;
+  display: inline-flex; align-items: center; gap: 8px;
+  background: var(--pm-glass); border: 1px solid var(--pm-border);
+  border-radius: 999px; padding: 8px 14px;
+  font-size: 0.88rem; color: var(--pm-text);
+  box-shadow: none; backdrop-filter: blur(10px);
+}
+.engine-line::before {
+  content: ""; flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--pm-grey);
+}
+.engine-line.ok { background: rgba(52, 211, 153, 0.12); border-color: rgba(52, 211, 153, 0.35); color: #a7f3d0; }
+.engine-line.ok::before { background: var(--pm-green); box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.6); animation: pm-pulse 2s infinite; }
+.engine-line.bad { background: rgba(248, 113, 113, 0.12); border-color: rgba(248, 113, 113, 0.4); color: #fecaca; }
+.engine-line.bad::before { background: var(--pm-red); box-shadow: 0 0 10px rgba(248, 113, 113, 0.8); }
+@keyframes pm-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.55); }
+  70% { box-shadow: 0 0 0 8px rgba(52, 211, 153, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+}
+
+/* ---- Mode switch: floating pill segmented control ---- */
+.mode-switch {
+  margin-top: 14px; max-width: none; width: fit-content;
+  background: rgba(0, 0, 0, 0.35); border: 1px solid var(--pm-border);
+  border-radius: 999px; padding: 4px; gap: 2px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.mode-btn {
+  border: none; background: transparent; color: var(--pm-muted);
+  border-radius: 999px; padding: 10px 18px; min-height: 44px;
+  font-weight: 600; transition: all 0.18s ease;
+}
+.mode-btn:hover { color: var(--pm-text); background: rgba(255, 255, 255, 0.06); }
+.mode-btn.active {
+  background: var(--pm-grad); color: #fff; border: none;
+  box-shadow: 0 4px 16px rgba(124, 92, 255, 0.45);
+}
+.mode-btn:first-child, .mode-btn:last-child { border-radius: 999px; }
+
+/* ---- Advanced tabs: pill tabs on a glass bar ---- */
+nav#tabs {
+  background: rgba(10, 12, 20, 0.75); border-bottom: 1px solid var(--pm-border);
+  backdrop-filter: blur(14px); padding: 10px 20px;
+}
+.tab {
+  background: transparent; border: 1px solid transparent; color: var(--pm-muted);
+  border-radius: 999px; font-weight: 600; transition: all 0.18s ease;
+}
+.tab:hover { color: var(--pm-text); background: rgba(255, 255, 255, 0.06); }
+.tab.active {
+  background: var(--pm-grad); color: #fff; border-color: transparent;
+  box-shadow: 0 4px 16px rgba(124, 92, 255, 0.4);
+}
+
+/* ---- Section headings: small caps with gradient rule ---- */
+main h2 {
+  font-size: 0.82rem; font-weight: 700; letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--pm-muted);
+  margin: 26px 0 10px; display: flex; align-items: center; gap: 10px;
+}
+main h2::after {
+  content: ""; flex: 1; height: 1px;
+  background: linear-gradient(90deg, var(--pm-border-strong), transparent);
+}
+main h3 { color: var(--pm-text); }
+
+/* ---- Glass cards (all views except Desktop) ---- */
+.view:not(#view-desktop) .card,
+.view:not(#view-desktop) .app-card,
+.view:not(#view-desktop) .launcher,
+.view:not(#view-desktop) .issue {
+  background: var(--pm-glass);
+  border: 1px solid var(--pm-border);
+  border-radius: var(--pm-radius);
+  box-shadow: var(--pm-shadow);
+  backdrop-filter: blur(12px);
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.view:not(#view-desktop) .card:hover,
+.view:not(#view-desktop) .app-card:hover { border-color: var(--pm-border-strong); }
+.card-k { color: var(--pm-muted); font-size: 0.78rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.card-v { font-size: 1.15rem; font-weight: 650; }
+
+/* App cards: status-tinted left edge + icon chip. */
+.view:not(#view-desktop) .app-card {
+  padding: 18px; border-left: 3px solid var(--pm-grey);
+  position: relative; overflow: hidden;
+}
+.view:not(#view-desktop) .app-card::before {
+  content: ""; position: absolute; inset: 0 0 auto 0; height: 90px;
+  background: radial-gradient(420px 90px at 20% 0%, rgba(124, 92, 255, 0.14), transparent 70%);
+  pointer-events: none;
+}
+.app-card.is-live { border-left-color: var(--pm-green); }
+.app-card.is-running { border-left-color: var(--pm-amber); }
+.app-card.is-error { border-left-color: var(--pm-red); }
+.app-card.is-stopped { border-left-color: #3a4152; }
+.app-icon {
+  flex: 0 0 auto; width: 40px; height: 40px; border-radius: 12px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 1.05rem; font-weight: 800; color: #fff; text-transform: uppercase;
+  background: var(--pm-grad);
+  box-shadow: 0 4px 14px rgba(79, 140, 255, 0.4);
+}
+.app-card-head { position: relative; display: flex; align-items: center; gap: 10px; }
+.app-card-head .app-name { flex: 1 1 auto; margin-left: 2px; min-width: 0; overflow-wrap: anywhere; }
+.app-line { position: relative; color: #c6cede; }
+
+/* ---- Status badges: pill + glowing dot ---- */
+.status-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 11px; border-radius: 999px;
+  font-size: 0.78rem; font-weight: 700; letter-spacing: 0.05em;
+  border: 1px solid transparent;
+}
+.status-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.status-badge.live { background: rgba(52, 211, 153, 0.14); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.35); }
+.status-badge.live::before { box-shadow: 0 0 8px var(--pm-green); animation: pm-pulse 2s infinite; }
+.status-badge.running { background: rgba(251, 191, 36, 0.13); color: #fcd34d; border-color: rgba(251, 191, 36, 0.35); }
+.status-badge.stopped { background: rgba(139, 147, 165, 0.14); color: #aab2c5; border-color: rgba(139, 147, 165, 0.3); }
+.status-badge.error { background: rgba(248, 113, 113, 0.14); color: #fca5a5; border-color: rgba(248, 113, 113, 0.4); }
+.status-badge.error::before { box-shadow: 0 0 8px var(--pm-red); }
+
+/* ---- Buttons (all views except Desktop) ---- */
+.view:not(#view-desktop) button, header button, footer button {
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+.view:not(#view-desktop) button:not(.tab):not(.tile):not(.mode-btn),
+header .mode-btn {
+  border-radius: 12px;
+}
+.view:not(#view-desktop) button.primary, .view:not(#view-desktop) .btn-link {
+  background: var(--pm-grad); border: none; color: #fff; font-weight: 650;
+  box-shadow: 0 4px 16px rgba(124, 92, 255, 0.35);
+}
+.view:not(#view-desktop) button.primary:hover, .view:not(#view-desktop) .btn-link:hover {
+  transform: translateY(-1px); box-shadow: 0 8px 22px rgba(124, 92, 255, 0.5);
+}
+.view:not(#view-desktop) button:not(.primary):not(.danger):not(.tab):not(.tile) {
+  background: var(--pm-glass-strong); border: 1px solid var(--pm-border-strong);
+}
+.view:not(#view-desktop) button:not(.primary):not(.danger):not(.tab):not(.tile):hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12); transform: translateY(-1px);
+}
+.view:not(#view-desktop) button.danger {
+  background: linear-gradient(135deg, #dc2626, #b91c1c); border: none; color: #fff;
+  box-shadow: 0 4px 16px rgba(220, 38, 38, 0.35);
+}
+.view:not(#view-desktop) button:active:not(:disabled) { transform: translateY(0) scale(0.98); }
+
+/* ---- Launcher tiles: gradient icon chips, lift on hover ---- */
+.view:not(#view-desktop) .tile {
+  background: var(--pm-glass); border: 1px solid var(--pm-border);
+  border-radius: var(--pm-radius); min-height: 118px; padding: 16px 10px;
+  box-shadow: var(--pm-shadow); backdrop-filter: blur(12px);
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+  gap: 8px;
+}
+.view:not(#view-desktop) .tile:hover:not(:disabled) {
+  transform: translateY(-3px);
+  border-color: rgba(124, 92, 255, 0.55);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(124, 92, 255, 0.25);
+}
+.view:not(#view-desktop) .tile:disabled { opacity: 0.55; }
+.tile-icon {
+  width: 52px; height: 52px; border-radius: 15px;
+  display: flex; align-items: center; justify-content: center;
+  color: #fff; background: var(--pm-grad);
+  box-shadow: 0 6px 18px rgba(79, 140, 255, 0.4);
+}
+.tile-icon svg { width: 26px; height: 26px; }
+/* Per-tile accent tints — same icon set, each family its own hue. */
+.tile--containers .tile-icon { background: linear-gradient(135deg, #4f8cff, #22d3ee); }
+.tile--images .tile-icon { background: linear-gradient(135deg, #a855f7, #7c5cff); }
+.tile--volumes .tile-icon { background: linear-gradient(135deg, #f59e0b, #f97316); }
+.tile--networks .tile-icon { background: linear-gradient(135deg, #10b981, #22d3ee); }
+.tile--engine .tile-icon { background: linear-gradient(135deg, #f43f5e, #a855f7); }
+.tile--logs .tile-icon { background: linear-gradient(135deg, #64748b, #94a3b8); }
+.tile--hub .tile-icon { background: linear-gradient(135deg, #7c5cff, #22d3ee); }
+.tile--nginx .tile-icon { background: linear-gradient(135deg, #059669, #34d399); }
+.tile--dashboard .tile-icon { background: linear-gradient(135deg, #4f8cff, #7c5cff); }
+.tile-mark { font-size: 1.25rem; }
+.tile-label { font-size: 15px; font-weight: 700; letter-spacing: 0.01em; }
+.tile-badge { color: var(--pm-muted); }
+.tile-sub { color: var(--pm-muted); }
+
+/* Launcher widget rows (Simple + Maintenance). */
+.launcher-app { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 2px; }
+.launcher-app .app-name { flex: 1 1 140px; }
+.launcher-app-icon {
+  flex: 0 0 auto; width: 34px; height: 34px; border-radius: 10px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-weight: 800; color: #fff; background: var(--pm-grad);
+  text-transform: uppercase; font-size: 0.95rem;
+}
+
+/* ---- Engine card + results + issues (all views except Desktop) ---- */
+.view:not(#view-desktop) .engine-card {
+  background: var(--pm-glass); border: 1px solid var(--pm-border);
+  border-radius: var(--pm-radius); padding: 14px 16px;
+  backdrop-filter: blur(12px); box-shadow: var(--pm-shadow);
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.view:not(#view-desktop) .engine-card::before {
+  content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--pm-grey);
+  flex: 0 0 auto;
+}
+.view:not(#view-desktop) .engine-card.ok { border-color: rgba(52, 211, 153, 0.35); color: #a7f3d0; }
+.view:not(#view-desktop) .engine-card.ok::before { background: var(--pm-green); box-shadow: 0 0 10px var(--pm-green); animation: pm-pulse 2s infinite; }
+.view:not(#view-desktop) .engine-card.bad { border-color: rgba(248, 113, 113, 0.4); color: #fecaca; }
+.view:not(#view-desktop) .engine-card.bad::before { background: var(--pm-red); box-shadow: 0 0 10px var(--pm-red); }
+.view:not(#view-desktop) .engine-card .note { color: inherit; opacity: 0.75; }
+.result.ok { background: rgba(52, 211, 153, 0.13); color: #a7f3d0; border: 1px solid rgba(52, 211, 153, 0.3); }
+.result.bad { background: rgba(248, 113, 113, 0.13); color: #fecaca; border: 1px solid rgba(248, 113, 113, 0.3); }
+.view:not(#view-desktop) .issue.high { background: rgba(248, 113, 113, 0.1); border-color: rgba(248, 113, 113, 0.35); }
+.view:not(#view-desktop) .issue.medium { background: rgba(251, 191, 36, 0.09); border-color: rgba(251, 191, 36, 0.3); }
+.view:not(#view-desktop) .issue.low { background: rgba(79, 140, 255, 0.09); border-color: rgba(79, 140, 255, 0.3); }
+
+/* ---- Tables, inputs, logs, footer (all views except Desktop) ---- */
+.view:not(#view-desktop) table { border: 1px solid var(--pm-border); border-radius: 12px; overflow: hidden; }
+.view:not(#view-desktop) th {
+  color: var(--pm-muted); font-size: 0.75rem; letter-spacing: 0.08em;
+  text-transform: uppercase; background: rgba(255, 255, 255, 0.03);
+}
+.view:not(#view-desktop) tbody tr { transition: background 0.15s ease; }
+.view:not(#view-desktop) tbody tr:hover { background: rgba(255, 255, 255, 0.04); }
+.view:not(#view-desktop) textarea, .view:not(#view-desktop) input, .view:not(#view-desktop) select {
+  background: rgba(0, 0, 0, 0.35); border: 1px solid var(--pm-border);
+  border-radius: 12px; transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.view:not(#view-desktop) textarea:focus, .view:not(#view-desktop) input:focus, .view:not(#view-desktop) select:focus {
+  outline: none; border-color: var(--pm-accent);
+  box-shadow: 0 0 0 3px rgba(124, 92, 255, 0.25);
+}
+.view:not(#view-desktop) .logview, .view:not(#view-desktop) pre {
+  background: rgba(0, 0, 0, 0.5); border: 1px solid var(--pm-border); border-radius: 12px;
+}
+.view:not(#view-desktop) code { background: rgba(124, 92, 255, 0.18); color: #c4b5fd; }
+footer { border-top: 1px solid var(--pm-border); color: var(--pm-muted); text-align: center; }
+.badge { background: linear-gradient(135deg, #dc2626, #f43f5e); box-shadow: 0 2px 8px rgba(220, 38, 38, 0.5); }
+
+/* ---- Phone: keep the glass, tighten spacing ---- */
+@media (max-width: 480px) {
+  header { padding: 14px 12px 12px; }
+  .brand-mark { width: 40px; height: 40px; font-size: 1.3rem; }
+  h1 { font-size: 1.35rem; }
+  .engine-line { margin-left: 0; max-width: 100%; }
+  .mode-switch { width: 100%; }
+  .mode-btn { flex: 1; padding: 10px 6px; }
+  .tile-icon { width: 46px; height: 46px; }
+}

@@ -1,0 +1,14 @@
+version: 1
+project: f1-probe
+
+runtime:
+  language: node
+  image: polymath/runtime:node-22
+
+run:
+  command: "node --version"
+
+sandbox:
+  memory_mb: 512
+  cpu: 1.0
+  network: full

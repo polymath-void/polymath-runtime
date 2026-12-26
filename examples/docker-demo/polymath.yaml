@@ -1,0 +1,18 @@
+version: 1
+project: docker-demo
+
+runtime:
+  language: node
+  image: polymath/runtime:node-22
+
+run:
+  command: "node server.js"
+
+ports:
+  - container: 3000
+    host: 3000
+
+sandbox:
+  memory_mb: 512
+  cpu: 1.0
+  network: full

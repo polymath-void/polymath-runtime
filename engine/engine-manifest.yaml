@@ -1,0 +1,19 @@
+version: 1
+arch: amd64
+components:
+  containerd:
+    version: 2.4.4
+    url: https://github.com/containerd/containerd/releases/download/v2.4.4/containerd-2.4.4-linux-amd64.tar.gz
+    sha256: 303459653ef8ca12ed05e636a7c0e320e5b801d71db10f66cb65e01add55c39b
+  nerdctl:
+    version: 2.4.4
+    url: https://github.com/containerd/nerdctl/releases/download/v2.4.4/nerdctl-2.4.4-linux-amd64.tar.gz
+    sha256: 750e8c8558143d5a234339eb5b803d5ce4f61a5a7d2c0497fb8a1b65f157c5b8
+  crun:
+    version: 1.32
+    url: https://github.com/containers/crun/releases/download/1.32/crun-1.32-linux-amd64
+    sha256: 5774caf8c8829ddd80581b8cb43b49ead741bc07d647c80b857d66674764bae7
+  cni-plugins:
+    version: 1.10.0
+    url: https://github.com/containernetworking/plugins/releases/download/v1.10.0/cni-plugins-linux-amd64-v1.10.0.tgz
+    sha256: ce8603d6a1bd448efba5bd6dc44f38dce349f821aa57e1bb354b52628ebf1853

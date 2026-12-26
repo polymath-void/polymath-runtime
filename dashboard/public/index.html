@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polymath Runtime — Dashboard</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/desktop.css">
+<link rel="stylesheet" href="/theme.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">P</span>
+    <div class="brand-text">
+      <h1>Polymath <span class="brand-accent">Runtime</span></h1>
+      <p class="sub">Dashboard — manages Docker. The Space dashboard stays the project browser.</p>
+    </div>
+    <div id="engine-line" class="engine-line">engine: checking…</div>
+  </div>
+  <div class="mode-switch" role="group" aria-label="View mode">
+    <button id="mode-launcher" class="mode-btn" type="button">Launcher</button>
+    <button id="mode-simple" class="mode-btn active" type="button">Simple</button>
+    <button id="mode-advanced" class="mode-btn" type="button">Advanced</button>
+    <button id="mode-desktop" class="mode-btn" type="button">Desktop</button>
+    <button id="mode-analytics" class="mode-btn" type="button">Analytics</button>
+  </div>
+</header>
+
+<!-- ERROR HANDLING (polish): engine-down banner — filled by errors.js on
+     every view while the engine is down; hidden otherwise. -->
+<div id="engine-banner" hidden></div>
+
+<nav id="tabs">
+  <button data-view="analysis" class="tab active">Analysis</button>
+  <button data-view="config" class="tab">Configuration</button>
+  <button data-view="maint" class="tab">Maintenance</button>
+  <button data-view="logs" class="tab">Live logs</button>
+  <button data-view="issues" class="tab">Issues <span id="issue-count" class="badge"></span></button>
+  <button data-view="system" class="tab">System</button>
+</nav>
+
+<main>
+  <section id="view-simple" class="view active">
+    <div id="simple-engine" class="engine-card">Engine: checking…</div>
+
+    <!-- Install app (self-service-install-design §1): top of Simple,
+         under the Engine card, above My apps. Four methods + Popular row.
+         Forms are wired by install.js; the progress card renders into
+         #install-progress while a job runs. -->
+    <section id="view-install">
+      <h2>Install app</h2>
+      <p class="note">Get a new app into a container. No terminal, no Muse — pick how, tap Install.</p>
+      <div id="install-progress"></div>
+      <div class="install-grid">
+        <div class="install-card" data-method="github">
+          <button type="button" class="install-card-head" data-install-toggle="github">
+            <span class="install-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></span>
+            <span class="install-card-text"><span class="install-card-title">GitHub repo</span>
+            <span class="install-card-sub">Paste a repo link</span></span>
+          </button>
+          <div class="install-form" data-install-form="github" hidden>
+            <label>Repo link
+              <input type="text" id="install-github-url" placeholder="https://github.com/owner/repo" autocomplete="off" spellcheck="false">
+            </label>
+            <p class="note">A public repo with its own Dockerfile, a Node app, or a Rust app. Private repos are not supported yet.</p>
+            <div class="row">
+              <button type="button" class="btn-big primary" id="install-github-detect">Check repo</button>
+            </div>
+            <div id="install-github-detect-result"></div>
+            <div id="install-github-kind-pick" hidden>
+              <p>What kind of app is this?</p>
+              <div class="row" data-kind-pick="github">
+                <button type="button" class="btn-big" data-kind="gui">Opens a window</button>
+                <button type="button" class="btn-big" data-kind="cli">Runs in a terminal</button>
+                <button type="button" class="btn-big" data-kind="server">Opens a web page</button>
+              </div>
+              <label id="install-github-port-wrap" hidden>Web port
+                <input type="number" id="install-github-port" placeholder="3000" min="1" max="65535">
+              </label>
+            </div>
+            <div class="row">
+              <button type="button" class="btn-big primary" id="install-github-go" disabled>Install</button>
+            </div>
+            <p class="install-error" id="install-github-error" hidden></p>
+          </div>
+        </div>
+
+        <div class="install-card" data-method="apt">
+          <button type="button" class="install-card-head" data-install-toggle="apt">
+            <span class="install-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5z"/><path d="M3 13l9 5 9-5"/></svg></span>
+            <span class="install-card-text"><span class="install-card-title">App name</span>
+            <span class="install-card-sub">e.g. vlc, from Debian</span></span>
+          </button>
+          <div class="install-form" data-install-form="apt" hidden>
+            <label>App name
+              <input type="text" id="install-apt-package" placeholder="vlc" autocomplete="off" spellcheck="false">
+            </label>
+            <p class="note">The Debian package name, e.g. vlc, gimp, htop. It must be in Debian bookworm.</p>
+            <label>Version <span class="note">(optional — leave empty for the latest)</span>
+              <input type="text" id="install-apt-version" placeholder="" autocomplete="off" spellcheck="false">
+            </label>
+            <p>What kind of app is this? <span class="note">Not sure? Leave it blank — the installer picks from its known list.</span></p>
+            <div class="row" data-kind-pick="apt">
+              <button type="button" class="btn-big" data-kind="gui">Opens a window</button>
+              <button type="button" class="btn-big" data-kind="cli">Runs in a terminal</button>
+              <button type="button" class="btn-big" data-kind="server">Opens a web page</button>
+            </div>
+            <div class="row">
+              <button type="button" class="btn-big primary" id="install-apt-go">Install</button>
+            </div>
+            <p class="install-error" id="install-apt-error" hidden></p>
+          </div>
+        </div>
+
+        <div class="install-card" data-method="deb">
+          <button type="button" class="install-card-head" data-install-toggle="deb">
+            <span class="install-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg></span>
+            <span class="install-card-text"><span class="install-card-title">.deb file</span>
+            <span class="install-card-sub">Upload, or paste a link</span></span>
+          </button>
+          <div class="install-form" data-install-form="deb" hidden>
+            <div class="row" role="group" aria-label=".deb source">
+              <button type="button" class="btn-big install-deb-tab active" data-deb-tab="upload">Upload file</button>
+              <button type="button" class="btn-big install-deb-tab" data-deb-tab="url">Paste a link</button>
+              <button type="button" class="btn-big install-deb-tab" data-deb-tab="path">File on the host</button>
+            </div>
+            <div data-deb-pane="upload">
+              <label>.deb file
+                <input type="file" id="install-deb-file" accept=".deb,application/vnd.debian.binary-package">
+              </label>
+              <p class="note">Max 500 MB. The file is checked before anything installs.</p>
+              <p id="install-deb-file-info" class="note"></p>
+            </div>
+            <div data-deb-pane="url" hidden>
+              <label>.deb link
+                <input type="text" id="install-deb-url" placeholder="https://example.com/app_amd64.deb" autocomplete="off" spellcheck="false">
+              </label>
+              <p class="note">A direct link to a .deb file, e.g. Google Chrome\u2019s download link.</p>
+            </div>
+            <div data-deb-pane="path" hidden>
+              <label>Path on the host
+                <input type="text" id="install-deb-path" placeholder="/home/polymath/Downloads/app_amd64.deb" autocomplete="off" spellcheck="false">
+              </label>
+              <p class="note">A .deb file already on this machine.</p>
+            </div>
+            <p>What kind of app is this? <span class="note">Not sure? Leave it blank.</span></p>
+            <div class="row" data-kind-pick="deb">
+              <button type="button" class="btn-big" data-kind="gui">Opens a window</button>
+              <button type="button" class="btn-big" data-kind="cli">Runs in a terminal</button>
+              <button type="button" class="btn-big" data-kind="server">Opens a web page</button>
+            </div>
+            <div class="row">
+              <button type="button" class="btn-big primary" id="install-deb-go">Install</button>
+            </div>
+            <p class="install-error" id="install-deb-error" hidden></p>
+          </div>
+        </div>
+
+        <div class="install-card" data-method="hub">
+          <button type="button" class="install-card-head" data-install-toggle="hub">
+            <span class="install-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="8" width="13" height="10" rx="1"/><rect x="8" y="3" width="13" height="10" rx="1"/></svg></span>
+            <span class="install-card-text"><span class="install-card-title">Docker Hub</span>
+            <span class="install-card-sub">e.g. nginx image name</span></span>
+          </button>
+          <div class="install-form" data-install-form="hub" hidden>
+            <label>Image name
+              <input type="text" id="install-hub-image" placeholder="nginx" autocomplete="off" spellcheck="false">
+            </label>
+            <p class="note">A Docker Hub image, e.g. nginx, postgres:16, portainer/portainer-ce.</p>
+            <label>Tag
+              <input type="text" id="install-hub-tag" placeholder="latest" autocomplete="off" spellcheck="false">
+            </label>
+            <label>Web port <span class="note">(optional — which port does it listen on?)</span>
+              <input type="number" id="install-hub-port" placeholder="80" min="1" max="65535">
+            </label>
+            <label class="install-check"><input type="checkbox" id="install-hub-gui"> This app opens a window</label>
+            <p class="note">Leave unchecked unless the app opens its own window. Most Hub images are servers, not windows.</p>
+            <div class="row">
+              <button type="button" class="btn-big primary" id="install-hub-go">Install</button>
+            </div>
+            <p class="install-error" id="install-hub-error" hidden></p>
+          </div>
+        </div>
+      </div>
+      <div class="install-popular" id="install-popular">
+        <h3>Popular</h3>
+        <p class="note">One tap — fills in the right method. You still confirm before anything installs.</p>
+        <div id="install-popular-row" class="row"></div>
+      </div>
+    </section>
+
+    <h2>My apps</h2>
+    <div id="simple-apps"></div>
+    <h2>Launch an app</h2>
+    <div id="launcher-simple" class="launcher"></div>
+    <h2>Resources</h2>
+    <div id="simple-resources" class="cards"></div>
+    <h2>Problems</h2>
+    <div id="simple-problems"></div>
+    <h2>Running jobs</h2>
+    <div id="simple-jobs"></div>
+    <div id="simple-logpanel" class="logpanel" hidden>
+      <div class="row">
+        <h3 id="simple-logtitle">Logs</h3>
+        <button id="simple-logclose" class="btn-big" type="button">Close logs</button>
+      </div>
+      <pre id="simple-logview" class="logview"></pre>
+    </div>
+  </section>
+
+  <section id="view-launcher" class="view">
+    <h2>Docker tools</h2>
+    <div id="launcher-grid-tools" class="tile-grid"></div>
+    <h2>Installed apps</h2>
+    <div id="launcher-grid-apps" class="tile-grid"></div>
+  </section>
+
+  <section id="view-desktop" class="view">
+    <!-- Rendered by desktop.js (PM.loadDesktopView): desktop area +
+         one /xpra/ iframe, taskbar, app menu, task manager. -->
+  </section>
+
+  <section id="view-analytics" class="view">
+    <h2>Analytics — Docker performance</h2>
+    <p class="note">Live numbers come from the real engine (<code>nerdctl stats</code>, <code>nerdctl inspect</code>, <code>nerdctl ps/images</code>, host <code>df</code>).
+    History is stored in <code>dashboard/state/analytics.json</code>, one sample every 30 s, kept for 24 h.
+    It survives a dashboard restart — it does <strong>not</strong> survive a VM wipe (the file lives on VM disk).</p>
+    <p class="note">On this VM the CPU / RAM / network / block columns read “n/a”: the VM has zero cgroup controllers, so the engine returns no row or only zeros — there is nothing real to show. Uptime, restart count and image size are real on every host. On the laptop (real cgroups) the stats columns fill in.</p>
+    <div id="analytics-engine" class="cards"></div>
+    <h2>Per-container</h2>
+    <div id="analytics-table"></div>
+    <h2>History</h2>
+    <div class="row" id="analytics-range">
+      <button data-range="1h" class="active" type="button">Last 1 hour</button>
+      <button data-range="24h" type="button">Last 24 hours</button>
+      <label>Container <select id="analytics-container"></select></label>
+    </div>
+    <h3>CPU % over time</h3>
+    <canvas id="analytics-chart-cpu" style="width:100%;height:220px"></canvas>
+    <h3>RAM used over time</h3>
+    <canvas id="analytics-chart-mem" style="width:100%;height:220px"></canvas>
+    <p id="analytics-chart-note" class="note"></p>
+  </section>
+
+  <section id="view-analysis" class="view">
+    <div id="cards" class="cards"></div>
+    <h2>Projects</h2>
+    <div id="projects"></div>
+    <p class="note">Live = curl-verified health probe only. A started container is not a live one.
+    VM entries are marked “not enforceable” — the VM has zero cgroup controllers; the laptop enforces limits.</p>
+  </section>
+
+  <section id="view-config" class="view">
+    <h2>Configuration — polymath.yaml</h2>
+    <label>Project
+      <select id="cfg-project"></select>
+    </label>
+    <p id="cfg-meta" class="note"></p>
+    <label>polymath.yaml (standard YAML, our schema — unknown keys are rejected)
+      <textarea id="cfg-yaml" rows="22" spellcheck="false"></textarea>
+    </label>
+    <div class="row">
+      <button id="cfg-validate">Validate</button>
+      <button id="cfg-save" class="primary">Validate &amp; save</button>
+      <button id="cfg-template">Load template</button>
+    </div>
+    <p id="cfg-result" class="result"></p>
+    <p class="note">Saving rewrites polymath.yaml — comments and hand formatting in the file are lost.</p>
+    <h3>Sandbox overrides (decision #18 — writes the same polymath.yaml)</h3>
+    <div class="form-grid">
+      <label>Memory (MB) <input id="sb-memory" type="number" min="64" step="64" value="512"></label>
+      <label>CPU <input id="sb-cpu" type="number" min="0.1" step="0.1" value="1"></label>
+      <label>Max processes <input id="sb-pids" type="number" min="16" step="1" value="256"></label>
+      <label>Network
+        <select id="sb-network">
+          <option value="internal-only">internal-only</option>
+          <option value="none">none</option>
+          <option value="full">full</option>
+        </select>
+      </label>
+    </div>
+    <button id="sb-apply">Apply sandbox overrides</button>
+    <h3>Global config</h3>
+    <div class="form-grid">
+      <label>Prune unused volumes after (days) <input id="gl-prune" type="number" min="0" step="1" value="30"></label>
+    </div>
+    <button id="gl-save">Save global config</button>
+    <p id="gl-result" class="result"></p>
+    <div id="structured-config"></div>
+    <div id="register-form"></div>
+  </section>
+
+  <section id="view-maint" class="view">
+    <!-- ERROR HANDLING (polish): inline error area for container actions
+         and image pulls — plain words + Retry, never a bare alert. -->
+    <div id="maint-error"></div>
+    <h2>Launch an app</h2>
+    <div id="launcher-maint" class="launcher"></div>
+    <h2>Images</h2>
+    <div id="images"></div>
+    <div id="pull-form"></div>
+    <h2>Containers</h2>
+    <div id="containers"></div>
+    <h2>Volumes</h2>
+    <div id="volumes"></div>
+    <div class="row">
+      <button id="vol-prune">Prune unused volumes</button>
+    </div>
+    <h2>Networks</h2>
+    <div id="networks"></div>
+    <h2>Runtime versions (images/versions.yaml)</h2>
+    <div id="versions"></div>
+    <p class="note">Runtime versions are pinned in images/versions.yaml. Rebuild builds the
+    image from our own Dockerfile with the pinned build args — never a Hub pull.</p>
+  </section>
+
+  <section id="view-logs" class="view">
+    <h2>Live build logs</h2>
+    <div class="row">
+      <button id="run-probe">Run throwaway probe container</button>
+      <span class="note">Runs <code>debian:bookworm-slim echo probe-ok</code> through the job queue — the manual-action test.</span>
+    </div>
+    <h3>Jobs</h3>
+    <div id="jobs"></div>
+    <h3>Log stream</h3>
+    <pre id="logview" class="logview">Select a job to stream its log.</pre>
+    <h3>Container logs</h3>
+    <div class="row">
+      <select id="log-container"></select>
+      <button id="log-stream">Stream logs</button>
+      <button id="log-stop">Stop stream</button>
+    </div>
+    <pre id="clogview" class="logview"></pre>
+    <h3>Engine log</h3>
+    <div class="row">
+      <button id="engine-log-load">Load engine log</button>
+      <button id="engine-log-stream">Stream engine log</button>
+      <button id="engine-log-stop">Stop stream</button>
+    </div>
+    <pre id="engine-logview" class="logview"></pre>
+    <h3>Container logs — viewer</h3>
+    <div id="logs-viewer">
+      <p class="note">Live tail + scrollback, from <code>nerdctl logs</code> — never sample text. A container with no output shows “no logs yet”.</p>
+      <div class="row">
+        <select id="pc-container"></select>
+        <label>Tail
+          <select id="pc-tail">
+            <option value="100">last 100 lines</option>
+            <option value="500" selected>last 500 lines</option>
+            <option value="1000">last 1000 lines</option>
+            <option value="5000">last 5000 lines</option>
+          </select>
+        </label>
+        <input id="pc-search" type="search" placeholder="Search loaded lines…" aria-label="Search logs">
+        <button id="pc-load">Load</button>
+        <button id="pc-more">Load more (older)</button>
+        <button id="pc-live-toggle">Start live tail</button>
+        <button id="pc-download">Download logs</button>
+      </div>
+      <p id="pc-status" class="note"></p>
+      <pre id="pc-view" class="logview">Select a container and Load — or open Logs from a container row.</pre>
+    </div>
+    <h3>All containers — central view</h3>
+    <div id="logs-central">
+      <p class="note">One merged view across containers, newest last. Each line is tagged with its container.</p>
+      <div class="row">
+        <select id="agg-container"><option value="">All containers</option></select>
+        <input id="agg-search" type="search" placeholder="Filter by text…" aria-label="Filter central logs">
+        <button id="agg-refresh">Refresh</button>
+        <label><input id="agg-auto" type="checkbox"> Auto-refresh (5 s)</label>
+      </div>
+      <p id="agg-status" class="note"></p>
+      <pre id="agg-view" class="logview">Press Refresh to load the central view.</pre>
+    </div>
+    <h3>Log rotation</h3>
+    <div id="logs-rotation">
+      <p class="note">The dashboard keeps a capped snapshot copy of each container's logs in <code>dashboard/state/logs/</code>. The engine's own log files are capped only at container creation (<code>nerdctl run --log-opt max-size=… --log-opt max-file=…</code>) — that cap is not retroactive, and the dashboard never truncates a live engine log file.</p>
+      <div class="row">
+        <label>Max lines per container <input id="rot-max-lines" type="number" min="100" max="10000" step="100" value="2000"></label>
+        <label>Max bytes per container <input id="rot-max-bytes" type="number" min="65536" max="104857600" step="65536" value="2097152"></label>
+        <button id="rot-save">Save cap</button>
+        <button id="rot-prune">Prune now</button>
+      </div>
+      <p id="rot-note" class="note"></p>
+      <p id="rot-result" class="result"></p>
+      <div id="rot-table"></div>
+    </div>
+  </section>
+
+  <section id="view-issues" class="view">
+    <h2>Runtime issues</h2>
+    <div id="issues"></div>
+    <h2>Action log</h2>
+    <div id="actions"></div>
+  </section>
+
+  <section id="view-system" class="view">
+    <h2>System — global preferences</h2>
+    <div id="system-content"></div>
+  </section>
+</main>
+
+<footer>
+  <p>Polymath Runtime dashboard — Node.js stdlib, no dependencies. Tailnet-only, owner-only.
+  Every action is a button; nothing runs without a tap. State: dashboard/state/.</p>
+</footer>
+<script src="/errors.js"></script>
+<script src="/app.js"></script>
+<script src="/logs.js"></script>
+<script src="/simple.js"></script>
+<script src="/install.js"></script>
+<script src="/advanced.js"></script>
+<script src="/launcher.js"></script>
+<script src="/launcher-view.js"></script>
+<script src="/analytics.js"></script>
+<script src="/desktop-icons.js"></script>
+<script src="/desktop.js"></script>
+</body>
+</html>

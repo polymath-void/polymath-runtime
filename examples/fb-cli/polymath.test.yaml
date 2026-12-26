@@ -1,0 +1,6 @@
+version: 1
+command: "cargo test --offline --locked"
+timeout_s: 600
+checks:
+  - exit_code: 0
+  - stdout_contains: "test result: ok"

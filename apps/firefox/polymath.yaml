@@ -1,0 +1,35 @@
+version: 1
+project: firefox
+# Firefox as a GUI app shown INSIDE the dashboard via the SHARED Xpra
+# screen (not VNC, not a native window, and NOT its own Xpra server).
+# The shared polymath-xpra service owns display :100; this app only
+# runs the browser — DISPLAY=:100 + the socket volume come from the
+# launcher (dashboard desktop-app-run). Rewired 2026-12-26
+# (linux-package-design §8 item 5): the old start.sh ran its own Xpra
+# server on :100/:10000 and fought the shared service.
+# Build: `prun build --app` builds polymath/apps/firefox:1.
+# Run: the dashboard desktop-app-run job (needs --shm-size for Firefox;
+# prun run does not expose --shm-size yet).
+runtime:
+  # Schema requires a language; it is NOT the app's runtime — the image
+  # pin below IS the resolution (resolve.rs image-only pin). The language
+  # only picks the dep-volume mount path, which an app image never uses.
+  language: node
+  image: polymath/apps/firefox:1
+run:
+  command: "/usr/local/bin/start-firefox.sh"
+sandbox:
+  memory_mb: 2048
+  cpu: 1.0
+  pids: 256
+  # NOTE: `full` means full network access. On the VM adapter prun maps
+  # every mode to --network host; on the laptop `full` maps to --network
+  # bridge (which does not exist there — no rootlesskit/slirp4netns), so
+  # there is currently NO yaml value for laptop host networking. The run
+  # therefore uses nerdctl --network host directly (see report).
+  network: full
+  # Firefox writes its profile + cache, so the rootfs must be writable.
+  readonly_rootfs: false
+  cap_drop: ["NET_RAW", "MKNOD"]
+  # Quoted: unquoted `no` is boolean false in YAML 1.1 parsers.
+  restart: "no"

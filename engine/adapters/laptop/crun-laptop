@@ -1,0 +1,53 @@
+#!/bin/bash
+# crun-laptop — crun wrapper for the laptop adapter (devpts gid fix only).
+# The laptop runs rootless with a SINGLE-uid/gid user namespace
+# (`unshare -Urm`: only uid/gid 1000 mapped to 0). containerd's OCI spec
+# mounts devpts with `gid=5` (the tty group), but gid 5 is NOT mapped in
+# a single-id userns, so the mount fails with EINVAL (verified 2026-12-25:
+# devpts gid=5 fails, gid=0 and no-gid succeed). This wrapper rewrites
+# the devpts mount in the bundle's config.json from gid=5 to gid=0
+# (the mapped id) before exec'ing the real crun. It touches NOTHING else
+# — no keyring/cgroup/capability workarounds (those are the VM wrapper's
+# job and do NOT apply here; the laptop kernel has them).
+# The proper long-term fix is /etc/subuid + /etc/subgid with newuidmap/
+# newgidmap (multi-id mapping, so gid 5 maps) — an open item, needs sudo
+# to write /etc/subuid; see README.md. Until then this wrapper is the
+# minimal, reversible fix.
+# Usage: invoked as `runc` by the containerd shim (runc -> crun-laptop).
+# Only `create`/`run` (which consume the bundle config) are rewritten;
+# every other subcommand passes straight through.
+set -u
+REAL_CRUN="$(dirname "$(readlink -f "$0")")/crun"
+# The subcommand is NOT $1: the shim passes global flags first
+# (--root, --log, --log-format) and the subcommand comes after them.
+SUBCMD=""
+for a in "$@"; do
+    if [ "$a" = "create" ] || [ "$a" = "run" ]; then SUBCMD="$a"; break; fi
+done
+if [ "$SUBCMD" = "create" ] || [ "$SUBCMD" = "run" ]; then
+    BUNDLE=""
+    prev=""
+    for arg in "$@"; do
+        if [ "$prev" = "--bundle" ] || [ "$prev" = "-b" ]; then BUNDLE="$arg"; fi
+        prev="$arg"
+    done
+    if [ -n "$BUNDLE" ] && [ -f "$BUNDLE/config.json" ]; then
+        python3 - "$BUNDLE/config.json" <<'PYEOF'
+import json, sys
+path = sys.argv[1]
+with open(path) as f:
+    spec = json.load(f)
+changed = False
+for m in spec.get("mounts", []):
+    if m.get("destination") == "/dev/pts" and m.get("type") == "devpts":
+        opts = [("gid=0" if o == "gid=5" else o) for o in m.get("options", [])]
+        if opts != m.get("options", []):
+            m["options"] = opts
+            changed = True
+if changed:
+    with open(path, "w") as f:
+        json.dump(spec, f)
+PYEOF
+    fi
+fi
+exec "$REAL_CRUN" "$@"

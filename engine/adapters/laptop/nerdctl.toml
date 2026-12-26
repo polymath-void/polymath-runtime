@@ -1,0 +1,25 @@
+# nerdctl.toml — laptop adapter for the Polymath Runtime.
+# Read by nerdctl via $NERDCTL_TOML (see engine/adapters/laptop/start-engine.sh).
+# namespace moby (same as the VM) + snapshotter overlayfs (the laptop
+# kernel lets an unprivileged user namespace mount overlayfs — probe
+# 2026-12-24 passed) + cgroup_manager cgroupfs (no systemd unit here;
+# the laptop's cgroup v2 controllers are live, so limits ARE enforced —
+# unlike the VM, where they are recorded only).
+# The containerd socket is NOT in this file: nerdctl in rootless mode
+# finds the daemon at the standard rootless socket
+# ($XDG_RUNTIME_DIR/containerd-rootless/containerd.sock) on its own.
+# $CONTAINERD_ADDRESS (state/containerd/env.sh) is set to the same bare
+# path for ctr/buildctl, which take it from the environment.
+# CNI plugins ship in resources/runtime/cni/bin. Network is host for v1
+# (bridge needs rootlesskit + slirp4netns, NOT in the bundled engine —
+# open item, needs a decision; see README.md).
+namespace = "moby"
+snapshotter = "overlayfs"
+cgroup_manager = "cgroupfs"
+cni_path = "/home/polymath/polymath-runtime/resources/runtime/cni/bin"
+# NOTE: cni_conf_dir is NOT a valid nerdctl.toml 2.4.4 field (strict
+# mode rejects it). The CNI config dir stays the nerdctl default
+# (/etc/cni); the createRuntime OCI hook mkdirs it, so /etc/cni must
+# exist and be writable by polymath (one-time sudo setup on the host).
+# v1 is host networking — no CNI network is configured; the dir only
+# needs to exist for the hook.

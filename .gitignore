@@ -1,0 +1,58 @@
+# Polymath Runtime — what NOT to commit (keeps the repo lean and safe)
+
+# Runtime state (ephemeral, rebuilt on every VM restart — never commit)
+state/
+images/
+portable/
+evidence/
+
+# Extracted engine binaries (derived from the vendored tarballs above — rebuilt by extract-engine.sh)
+resources/runtime/bin/
+resources/runtime/cni/
+
+# .deb staging dir (a full copy of the installed tree — rebuilt by packaging/build.sh)
+packaging/polymath-runtime_0.1.1-1/
+
+# Nested repo — separate project, not part of this codebase
+fb-cli-manual/
+
+# Build outputs
+prun/target/
+*.deb
+*.tar
+*.tar.gz
+*.tgz
+!resources/runtime/*.tar.gz
+!resources/runtime/*.tgz
+!resources/runtime/crun-*
+
+# Logs and test output
+*.log
+*.err
+prun-test*.json
+exact-test-out.log
+
+# Dependencies
+node_modules/
+__pycache__/
+*.pyc
+
+# Secrets — never commit credentials, keys, tokens, or proxy passwords
+.env
+.env.*
+*.env
+*secret*
+*credential*
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+*.netrc
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*~

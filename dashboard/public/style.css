@@ -1,0 +1,188 @@
+/* Polymath Runtime dashboard — plain CSS, phone-first, no framework. */
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #111418; color: #e8e8e8; }
+header { padding: 16px; background: #1a1f24; border-bottom: 1px solid #2c343c; }
+h1 { margin: 0; font-size: 1.4rem; }
+h2 { font-size: 1.1rem; margin: 20px 0 8px; }
+h3 { font-size: 1rem; margin: 16px 0 6px; }
+.sub { margin: 4px 0 0; color: #9aa5ad; font-size: 0.9rem; }
+.engine-line { margin-top: 8px; font-size: 0.9rem; padding: 6px 10px; border-radius: 6px; background: #2a2f35; }
+.engine-line.ok { background: #12351f; color: #8fe3a8; }
+.engine-line.bad { background: #3d1a1a; color: #f0a0a0; }
+nav#tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; background: #16191d; position: sticky; top: 0; z-index: 10; }
+.tab { padding: 10px 14px; font-size: 1rem; background: #23282e; color: #e8e8e8; border: 1px solid #3a424a; border-radius: 8px; cursor: pointer; }
+.tab.active { background: #2f6fb2; border-color: #2f6fb2; }
+main { padding: 0 16px 24px; max-width: 1100px; margin: 0 auto; }
+.view { display: none; }
+.view.active { display: block; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 12px; }
+.card { background: #1c2126; border: 1px solid #2c343c; border-radius: 8px; padding: 12px; }
+.card-k { color: #9aa5ad; font-size: 0.85rem; }
+.card-v { font-size: 1.1rem; margin-top: 4px; word-break: break-word; }
+table { width: 100%; border-collapse: collapse; font-size: 0.9rem; margin: 8px 0; }
+th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #2c343c; vertical-align: top; }
+th { color: #9aa5ad; }
+button { padding: 10px 16px; font-size: 1rem; background: #2a3138; color: #e8e8e8; border: 1px solid #4a545e; border-radius: 8px; cursor: pointer; margin: 2px; }
+button:disabled { opacity: 0.5; cursor: default; }
+button.primary { background: #2f6fb2; border-color: #2f6fb2; }
+button.danger { background: #5a1f1f; border-color: #7a2a2a; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.note { color: #9aa5ad; font-size: 0.85rem; }
+.result { padding: 8px; border-radius: 6px; }
+.result.ok { background: #12351f; color: #8fe3a8; }
+.result.bad { background: #3d1a1a; color: #f0a0a0; }
+.bad { color: #f0a0a0; }
+textarea, input, select { width: 100%; padding: 10px; font-size: 1rem; background: #1c2126; color: #e8e8e8; border: 1px solid #3a424a; border-radius: 8px; margin: 4px 0 10px; }
+textarea { font-family: ui-monospace, monospace; }
+label { display: block; font-size: 0.95rem; margin-top: 8px; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 0 14px; }
+.logview { background: #0a0d0f; border: 1px solid #2c343c; border-radius: 8px; padding: 12px; min-height: 180px; max-height: 420px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, monospace; font-size: 0.85rem; }
+.issue { padding: 10px 12px; border-radius: 8px; margin: 8px 0; border: 1px solid #2c343c; }
+.issue.high { background: #3d1a1a; border-color: #7a2a2a; }
+.issue.medium { background: #3d2f1a; border-color: #7a5a2a; }
+.issue.low { background: #1a2f3d; border-color: #2a5a7a; }
+.issue.info { background: #1c2126; }
+.badge { background: #b22f2f; border-radius: 10px; padding: 1px 8px; font-size: 0.85rem; }
+pre { background: #0a0d0f; padding: 12px; border-radius: 8px; overflow: auto; font-size: 0.85rem; }
+footer { padding: 16px; color: #9aa5ad; font-size: 0.85rem; border-top: 1px solid #2c343c; }
+code { background: #23282e; padding: 1px 5px; border-radius: 4px; }
+
+/* ---- GUI design §3 additions (Simple view, launcher, System tab) ---- */
+
+/* Segmented Simple/Advanced switch in the header. */
+.mode-switch { display: flex; gap: 0; margin-top: 10px; max-width: 320px; }
+.mode-btn { flex: 1; min-height: 48px; margin: 0; border-radius: 0; border: 1px solid #4a545e; background: #23282e; }
+.mode-btn:first-child { border-radius: 8px 0 0 8px; }
+.mode-btn:last-child { border-radius: 0 8px 8px 0; }
+.mode-btn.active { background: #2f6fb2; border-color: #2f6fb2; }
+
+/* Simple view app cards. */
+.app-card { background: #1c2126; border: 1px solid #2c343c; border-radius: 8px; padding: 14px; margin: 10px 0; }
+.app-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.app-name { font-size: 1.2rem; font-weight: 600; }
+.app-line { color: #c8d0d6; margin: 8px 0; }
+.app-buttons { display: flex; gap: 8px; margin: 10px 0; }
+.app-buttons button { flex: 1; }
+.app-error { color: #f0a0a0; background: #3d1a1a; border-radius: 6px; padding: 8px 10px; }
+.status-badge { font-size: 0.85rem; font-weight: 700; padding: 4px 10px; border-radius: 10px; white-space: nowrap; }
+.status-badge.live { background: #12351f; color: #8fe3a8; }
+.status-badge.running { background: #3d2f1a; color: #f0c060; }
+.status-badge.stopped { background: #2a2f35; color: #9aa5ad; }
+.status-badge.error { background: #3d1a1a; color: #f0a0a0; }
+
+/* Big touch targets (min 48 px, Android guidance). */
+.btn-big { min-height: 48px; min-width: 48px; padding: 12px 18px; }
+.btn-link { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; background: #2a3138; color: #e8e8e8; border: 1px solid #4a545e; border-radius: 8px; }
+
+/* Launcher widget (both views). */
+.launcher { background: #1c2126; border: 1px solid #2c343c; border-radius: 8px; padding: 14px; margin: 10px 0; }
+.launcher-app { padding: 8px 0; border-bottom: 1px solid #2c343c; }
+.launcher-app:last-child { border-bottom: none; }
+.launcher-msg { color: #c8d0d6; }
+
+/* Inline one-shot stats (Analysis + Maintenance). */
+.stats-inline { color: #9aa5ad; font-size: 0.85rem; }
+
+/* Disabled-control note (BLOCKED-1/2/4 reason strings). */
+.disabled-note { color: #f0c060; font-size: 0.9rem; background: #2a2416; border: 1px solid #7a5a2a; border-radius: 6px; padding: 8px 10px; }
+
+/* Engine card on the Simple view. */
+.engine-card { margin-top: 12px; font-size: 1rem; padding: 10px 12px; border-radius: 8px; background: #2a2f35; }
+.engine-card.ok { background: #12351f; color: #8fe3a8; }
+.engine-card.bad { background: #3d1a1a; color: #f0a0a0; }
+
+/* Log panel on the Simple view. */
+.logpanel { margin-top: 16px; }
+
+/* ---- Launcher view (launcher-design §2) ---- */
+
+/* Tile grid: 3 columns at 390 px, 2 at 320 px, no horizontal scroll. */
+.tile-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; margin-top: 12px; }
+
+/* Whole tile is the tap target: min 88x88 px, label >= 16 px. */
+.tile { min-height: 88px; min-width: 88px; margin: 0; background: #1c2126; border: 1px solid #2c343c; border-radius: 8px; padding: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; }
+.tile-icon { display: flex; align-items: center; justify-content: center; height: 24px; color: #e8e8e8; }
+.tile-mark { font-size: 1.1rem; font-weight: 700; font-family: ui-monospace, monospace; color: #e8e8e8; }
+.tile-label { font-size: 16px; font-weight: 600; }
+.tile-badge { font-size: 0.85rem; color: #9aa5ad; }
+.tile-sub { font-size: 0.85rem; color: #9aa5ad; word-break: break-word; }
+.tile-reason { font-size: 0.85rem; color: #f0c060; word-break: break-word; }
+.tile:disabled { opacity: 0.5; cursor: default; }
+
+/* Tables must scroll inside their container, never push the page wide. */
+#projects, #images, #containers, #volumes, #networks, #jobs, #actions { overflow-x: auto; }
+
+/* Phone rules (§7): no horizontal scrolling at 320 CSS px, primary
+   buttons >= 48 px, inputs never trigger iOS auto-zoom (>= 16 px). */
+button, .tab { min-height: 48px; }
+textarea, input, select { font-size: 16px; }
+@media (max-width: 480px) {
+  main { padding: 0 10px 24px; }
+  header { padding: 12px; }
+  nav#tabs { padding: 8px 10px; }
+  .tab { padding: 12px 10px; font-size: 0.95rem; }
+  .app-buttons { flex-wrap: wrap; }
+  .app-buttons button { flex: 1 1 30%; }
+  body { overflow-x: hidden; }
+}
+
+/* ---- Install screen (self-service-install-design §1, §5.5) ---- */
+
+/* Four method cards: 2 columns on desktop, 1 on a narrow phone. */
+.install-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; margin-top: 12px; }
+.install-card { background: #1c2126; border: 1px solid #2c343c; border-radius: 8px; padding: 12px; }
+.install-card-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 64px; margin: 0; padding: 8px 10px; background: none; border: none; text-align: left; }
+.install-card-icon { display: flex; align-items: center; justify-content: center; color: #e8e8e8; flex: 0 0 auto; }
+.install-card-text { display: flex; flex-direction: column; gap: 2px; }
+.install-card-title { font-size: 1.05rem; font-weight: 600; }
+.install-card-sub { font-size: 0.9rem; color: #9aa5ad; }
+.install-form { margin-top: 10px; border-top: 1px solid #2c343c; padding-top: 12px; }
+.install-error { color: #f0a0a0; background: #3d1a1a; border-radius: 6px; padding: 8px 10px; }
+
+/* Kind picker: the selected kind reads as the active button. */
+[data-kind-pick] [data-kind].active { background: #2f6fb2; border-color: #2f6fb2; }
+[data-deb-tab].active { background: #2f6fb2; border-color: #2f6fb2; }
+.install-check { display: flex; align-items: center; gap: 8px; }
+.install-check input { width: auto; margin: 0; }
+
+/* Confirm / refusal blocks from the GitHub detect step. */
+.install-confirm { background: #12351f; border: 1px solid #2a5a3a; border-radius: 8px; padding: 10px 12px; margin: 10px 0; line-height: 1.6; }
+.install-refusal { background: #3d1a1a; border: 1px solid #7a2a2a; border-radius: 8px; padding: 10px 12px; margin: 10px 0; line-height: 1.6; }
+
+/* Progress card: steps + live log while an install runs. */
+.install-progress { border-radius: 8px; padding: 14px; margin: 12px 0; background: #1c2126; border: 1px solid #2c343c; }
+.install-progress.ok { background: #12351f; border-color: #2a5a3a; }
+.install-progress.bad { background: #3d1a1a; border-color: #7a2a2a; }
+.install-steps { list-style: none; margin: 10px 0; padding: 0; }
+.install-step { padding: 6px 0; border-bottom: 1px solid #2c343c; }
+.install-step:last-child { border-bottom: none; }
+.install-step-n { color: #9aa5ad; font-size: 0.85rem; margin-right: 6px; }
+.install-step-state { float: right; color: #9aa5ad; font-size: 0.85rem; }
+.install-step.done .install-step-state { color: #8fe3a8; }
+.install-step.running .install-step-state { color: #f0c060; }
+.install-step.failed .install-step-state { color: #f0a0a0; }
+.install-log { min-height: 90px; max-height: 220px; margin: 10px 0; }
+
+/* Popular row: one-tap buttons, same size as the rest of Simple. */
+.install-popular { margin-top: 16px; }
+.install-popular h3 { margin-bottom: 4px; }
+
+/* ---- ERROR HANDLING (polish) ---- */
+/* Plain-words error card: headline + cause + recovery buttons. Used by
+   every view through errors.js (PM.errBox). Never a raw status. */
+.err-box { background: #3d1a1a; border: 1px solid #7a2a2a; border-radius: 8px; padding: 12px 14px; margin: 10px 0; line-height: 1.5; }
+.err-title { display: block; font-size: 1.05rem; color: #f0a0a0; }
+.err-reason { margin: 6px 0 0; color: #e8c8c8; }
+.err-detail { margin: 6px 0 0; color: #9aa5ad; font-size: 0.85rem; font-family: ui-monospace, monospace; word-break: break-word; }
+.err-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.err-actions button { margin: 0; }
+
+/* Engine-down banner: full-width bar under the header, on every view. */
+.engine-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: #3d1a1a; border-bottom: 2px solid #7a2a2a; color: #f0c0c0; padding: 12px 16px; font-size: 1rem; }
+.engine-banner strong { color: #f0a0a0; }
+.engine-banner button { margin: 0; }
+
+/* Image pull form (Maintenance → Images). */
+.pull-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 16px; }
+.pull-form input { flex: 1 1 220px; margin: 0; }
+.pull-form button { margin: 0; }

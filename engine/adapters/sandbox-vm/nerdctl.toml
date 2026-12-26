@@ -1,0 +1,14 @@
+# nerdctl.toml — sandbox (VM) adapter for the Polymath Runtime.
+# Read by nerdctl via $NERDCTL_TOML (see engine/adapters/sandbox-vm/start-engine.sh).
+# namespace moby + snapshotter native + cgroup_manager cgroupfs: the old
+# Space Docker stack's proven combination on this VM (PLAN.md §10a, evidence.md).
+# The socket stays at containerd's default /run/containerd/containerd.sock:
+# a socket file under ~/workspace does NOT survive the exec sandbox's
+# per-call mount-namespace boundary (verified 2026-12-24: socket bound
+# in /proc/net/unix but no directory entry visible to a new shell),
+# while /run is shared. Root/state stay in the workspace so the engine
+# data survives VM restarts. CNI plugins ship in resources/runtime/cni/bin.
+namespace = "moby"
+snapshotter = "native"
+cgroup_manager = "cgroupfs"
+cni_path = "/home/hatch/workspace/projects/polymath-docker/resources/runtime/cni/bin"

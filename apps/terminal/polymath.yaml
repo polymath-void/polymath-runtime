@@ -1,0 +1,23 @@
+version: 1
+project: terminal
+# Terminal app for the desktop environment (design §3, app #1).
+# xterm — the lightest real terminal; runs bash.
+# Build: `prun build --app` builds polymath/apps/terminal:1.
+# Run: `prun run` with the runtime display_mode (Xpra default, :100).
+runtime:
+  # Schema requires a language; it is NOT the app's runtime — the image
+  # pin below IS the resolution (resolve.rs image-only pin). The language
+  # only picks the dep-volume mount path, which an app image never uses.
+  language: node
+  image: polymath/apps/terminal:1
+run:
+  command: "/usr/local/bin/start-terminal.sh"
+sandbox:
+  memory_mb: 256
+  cpu: 1.0
+  pids: 256
+  network: internal-only
+  readonly_rootfs: false
+  cap_drop: ["NET_RAW", "MKNOD"]
+  # Quoted: unquoted `no` is boolean false in YAML 1.1 parsers.
+  restart: "no"
