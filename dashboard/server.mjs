@@ -503,7 +503,7 @@ const nerdctlEnv = { ...process.env, NERDCTL_TOML };
 function nerdctl(args, { timeout = 15000 } = {}) {
   return new Promise((resolve) => {
     execFile(NERDCTL_BIN, ['--namespace', NERDCTL_NS, ...args], { env: nerdctlEnv, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
-      resolve({ ok: !err, code: err ? (err.code ?? 1) : 0, stdout: stdout || '', stderr: stderr || '', error: err ? err.message : null });
+      resolve({ ok: !err, code: err ? (err.code ?? 1) : 0, stdout: stdout || '', stderr: stderr || '', error: err ? err.message : null, timedOut: !!err && !!err.killed });
     });
   });
 }
@@ -1406,7 +1406,7 @@ function appFolder(appId) { return path.join(PROJECT_HOME, 'apps', appId); }
 function dataVolumeName(appId) { return `apps-${appId}-data`; }
 function execFileAsync(bin, argv, { timeout = 60000, maxBuffer = 16 * 1024 * 1024, env } = {}) {
   return new Promise((resolve) => {
-    execFile(bin, argv, { timeout, maxBuffer, env: env || process.env }, (err, stdout, stderr) => {
+    execFile(bin, argv, { timeout, maxBuffer, killSignal: 'SIGKILL', env: env || process.env }, (err, stdout, stderr) => {
       resolve({ ok: !err, code: err ? (err.code ?? 1) : 0, stdout: stdout || '', stderr: stderr || '', error: err ? err.message : null, timedOut: !!err && !!err.killed });
     });
   });
@@ -1522,7 +1522,7 @@ function probeArgv(script, args, mounts) {
   a.push('polymath/runtime:base-bookworm', 'sh', '-c', script, 'sh', ...(args || []));
   return a;
 }
-async function probeCapture(script, args, { timeoutMs = 300000, mounts = null } = {}) {
+async function probeCapture(script, args, { timeoutMs = 600000, mounts = null } = {}) {
   return execFileAsync(NERDCTL_BIN, ['--namespace', NERDCTL_NS, ...probeArgv(script, args, mounts)], { timeout: timeoutMs, env: nerdctlEnv });
 }
 async function probeStream(jobId, script, args, { timeoutMs = 600000, mounts = null } = {}) {
@@ -1533,19 +1533,19 @@ function parsePolicyCandidate(text) {
   return m ? m[1] : null;
 }
 async function aptPolicy(pkg) {
-  const r = await probeCapture('apt-get update -qq\napt-cache policy "$1"', [pkg], { timeoutMs: 300000 });
-  if (!r.ok) throw new Error(`apt probe failed: ${(r.stderr || r.error || '').trim().split('\n').slice(-3).join(' ')}`);
+  const r = await probeCapture('apt-get update -qq || exit 7\napt-cache policy "$1"', [pkg], { timeoutMs: 600000 });
+  if (!r.ok) throw new Error(r.timedOut ? 'apt probe timed out — the engine did not start the probe container in time (10 min). The engine is busy; try again.' : `apt probe failed: ${(r.stderr || r.error || '').trim().split('\n').slice(-3).join(' ')}`);
   return { candidate: parsePolicyCandidate(r.stdout), raw: r.stdout };
 }
 async function aptMadison(pkg) {
-  const r = await probeCapture('apt-get update -qq\napt-cache madison "$1"', [pkg], { timeoutMs: 300000 });
-  if (!r.ok) throw new Error('apt probe failed');
+  const r = await probeCapture('apt-get update -qq || exit 7\napt-cache madison "$1"', [pkg], { timeoutMs: 600000 });
+  if (!r.ok) throw new Error(r.timedOut ? 'apt probe timed out — the engine did not start the probe container in time (10 min). The engine is busy; try again.' : 'apt probe failed');
   return r.stdout.split('\n').map((l) => { const m = l.match(/^\s*\S+\s*\|\s*(\S+)\s*\|/); return m ? m[1] : null; }).filter(Boolean);
 }
 async function aptSearch(q) {
-  const script = 'apt-get update -qq\napt-cache search --names-only "$1" | head -10 > /tmp/s.txt\nwhile IFS= read -r line; do\n  n=${line%% *}\n  d=${line#* - }\n  v=$(apt-cache policy "$n" | sed -n \'s/^  Candidate: //p\' | head -1)\n  printf \'%s\\t%s\\t%s\\n\' "$n" "$v" "$d"\ndone < /tmp/s.txt';
-  const r = await probeCapture(script, [q], { timeoutMs: 300000 });
-  if (!r.ok) throw new Error(`apt search failed: ${(r.stderr || r.error || '').trim().split('\n').slice(-3).join(' ')}`);
+  const script = 'apt-get update -qq || exit 7\napt-cache search --names-only "$1" | head -10 > /tmp/s.txt\nwhile IFS= read -r line; do\n  n=${line%% *}\n  d=${line#* - }\n  v=$(apt-cache policy "$n" | sed -n \'s/^  Candidate: //p\' | head -1)\n  printf \'%s\\t%s\\t%s\\n\' "$n" "$v" "$d"\ndone < /tmp/s.txt';
+  const r = await probeCapture(script, [q], { timeoutMs: 600000 });
+  if (!r.ok) throw new Error(r.timedOut ? 'apt search timed out — the engine did not start the probe container in time (10 min). The engine is busy; try again.' : `apt search failed: ${(r.stderr || r.error || '').trim().split('\n').slice(-3).join(' ')}`);
   return r.stdout.split('\n').filter(Boolean).map((line) => {
     const [name, version, ...rest] = line.split('\t');
     return { name, version: version && version !== '(none)' ? version : null, description: rest.join('\t') || '' };
@@ -2006,8 +2006,8 @@ async function verifyServer(ctx) {
   await nerdctl(['rm', '-f', name], { timeout: 30000 });
   const runArgs = ['run', '-d', '--name', name, '--network', 'host', p.image];
   if (p.runCommand) runArgs.push('sh', '-c', p.runCommand);
-  const r = await nerdctl(runArgs, { timeout: 180000 });
-  if (!r.ok) throw new Error(`The container would not start: ${(r.stderr || '').trim().split('\n').slice(-3).join(' ')}`);
+  const r = await nerdctl(runArgs, { timeout: 600000 });
+  if (!r.ok) throw new Error(r.timedOut ? 'The engine did not start the verify container in time (10 min). The engine is busy; try again.' : `The container would not start: ${(r.stderr || '').trim().split('\n').slice(-3).join(' ')}`);
   try {
     if (p.port) {
       const ok = await waitHttp200(p.port, 30000);
@@ -2019,7 +2019,8 @@ async function verifyServer(ctx) {
       await appendJobLog(ctx.job.id, 'verify: container still Up after 15 s\n');
     }
   } finally {
-    await nerdctl(['rm', '-f', name], { timeout: 30000 });
+    const rm = await nerdctl(['rm', '-f', name], { timeout: 60000 });
+    if (!rm.ok) await appendJobLog(ctx.job.id, `verify: warning — could not remove verify container ${name} (leftover blocks image removal; remove will clean it)\n`);
   }
 }
 async function verifyGui(ctx) {
@@ -2032,8 +2033,8 @@ async function verifyGui(ctx) {
   const args = ['run', '-d', '--name', container, '--network', 'host', '-v', 'polymath-xpra-sockets:/tmp/.X11-unix', '-e', 'DISPLAY=:100', '--memory', `${p.memoryMb || 512}m`];
   if (p.shmMb) args.push('--shm-size', `${p.shmMb}m`);
   args.push(p.image, p.program || p.runCommand);
-  const r = await nerdctl(args, { timeout: 180000 });
-  if (!r.ok) throw new Error(`The GUI container would not start: ${(r.stderr || '').trim().split('\n').slice(-3).join(' ')}`);
+  const r = await nerdctl(args, { timeout: 600000 });
+  if (!r.ok) throw new Error(r.timedOut ? 'The engine did not start the GUI verify container in time (10 min). The engine is busy; try again.' : `The GUI container would not start: ${(r.stderr || '').trim().split('\n').slice(-3).join(' ')}`);
   try {
     if (xpraUp) {
       const seen = await waitNewXpraWindow(before, 60000);
@@ -2288,14 +2289,14 @@ const INSTALL_STEP_FNS = {
 // ---- app-remove steps (design §3.5) ----
 async function removeStop(ctx) {
   const p = ctx.job.params;
-  for (const name of [`${p.appId}-run`, `polymath-${p.appId}`]) {
+  for (const name of [`${p.appId}-run`, `polymath-${p.appId}`, `${p.appId}-verify`]) {
     const r = await nerdctl(['stop', name], { timeout: 30000 });
     await appendJobLog(ctx.job.id, r.ok ? `stopped ${name}\n` : `stop ${name}: not running\n`);
   }
 }
 async function removeContainer(ctx) {
   const p = ctx.job.params;
-  for (const name of [`${p.appId}-run`, `polymath-${p.appId}`]) {
+  for (const name of [`${p.appId}-run`, `polymath-${p.appId}`, `${p.appId}-verify`]) {
     const r = await nerdctl(['rm', '-f', name], { timeout: 30000 });
     await appendJobLog(ctx.job.id, r.ok ? `removed container ${name}\n` : `remove ${name}: not present\n`);
   }
@@ -3822,7 +3823,7 @@ async function handle(req, res) {
       const id = decodeURIComponent(installReinstall[1]);
       const rec = await getInstall(id);
       if (!rec) return errJson(res, 404, 'unknown install', id);
-      if (rec.status !== 'installed') return errJson(res, 409, `cannot reinstall — this install is ${rec.status}${rec.error ? ': ' + rec.error : ''}`);
+      if (rec.status !== 'installed' && rec.status !== 'failed') return errJson(res, 409, `cannot reinstall — this install is ${rec.status}${rec.error ? ': ' + rec.error : ''}`);
       const running = await installJobRunning(id);
       if (running) return errJson(res, 409, `a job for '${id}' is already ${running.status} (job ${running.id})`);
       let params;

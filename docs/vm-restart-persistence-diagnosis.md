@@ -208,3 +208,56 @@ Consequences, all observed today:
 - The exact `nerdctl run` command lines that created the 4 live containers —
   not in the repo; recoverable only from the recovery agent's history / shell
   log, if kept.
+
+## 8. The restore: one manual command (built + proven 2026-12-26)
+
+**There is NO automatic boot restore in this VM.** No boot hook exists in
+this cell (systemd-nspawn, PID 1 systemd 255.4; `/etc` wiped on reboot;
+user systemd blocked — no D-Bus system-bus socket; no cron/at;
+`/run/hatch/resume` is data-only; host scripts never execute user files).
+Do not claim otherwise anywhere. After every VM restart, run this ONE
+command by hand:
+
+```
+~/workspace/projects/polymath-docker/restore.sh
+```
+
+**What it does** (`restore.sh`, top-level, lives in home so it survives
+reboot): exports `NERDCTL_TOML` + `POLYMATH_HOME` + runtime bin on PATH;
+starts the engine (`start-engine.sh`) and buildkitd (`start-buildkit.sh`,
+both idempotent); runs `services/restore-all.sh` — xpra → nginx →
+docker-demo → dashboard (dashboard last, it rebuilds from current
+`dashboard/` source, never the stale Dec 23 image); then verifies each
+service answers HTTP 200 with retries up to ~5 min each, prints PASS/FAIL
+per service and a one-line summary, and exits non-zero if any fails.
+Safe to run twice: engine/buildkit starters no-op when running, and every
+`services/*.sh` removes any same-name container before recreating it.
+
+**Proven 2026-12-26** (log `state/restore-test.log`): simulated wipe —
+containerd stopped (SIGTERM ignored, needed SIGKILL), `rm -rf
+/var/lib/nerdctl /etc/cni/net.d`, home state untouched — then ONLY
+`bash restore.sh`, nothing else by hand. Result: all 4 services 200
+(xpra :10000, nginx :80, docker-demo :3000, dashboard :8888/api/health)
+in ~44 min. All 4 images were confirmed in the home content store
+(`ctr -n moby images ls`) before the wipe, so a recreate was safe.
+
+**Timing:** ~45 min on a loaded box is normal, mostly the dashboard
+rebuild (~1146 s build + ~658 s unpack on a box at load ~9 with other
+agents running GUI apps concurrently). The script says so in its output —
+it has NOT hung. `prun restore` was NOT wired: adding a subcommand needs
+a Rust rebuild + re-activation of the working prun 0.1.0, and `restore.sh`
+alone is the deliverable.
+
+**The NERDCTL_TOML trap:** `NERDCTL_TOML` must be exported in every shell
+that runs nerdctl. Without it, `nerdctl ps` reads the default
+`/var/lib/nerdctl` and shows an EMPTY table, and a toml-less invocation
+recreates `/var/lib/nerdctl` as an empty skeleton (ignore it; the
+authoritative state is `state/nerdctl/`).
+
+**Bridge networking does NOT work in this sandbox** (scratch
+`nerdctl run --network bridge` hung 240 s, rc=124 — no-CAP_NET_ADMIN
+netns block). All 4 services use `--network host`, so the restore never
+needs a bridge. Do not claim bridge works.
+
+**No proxy credential is hardcoded anywhere:** docker-demo passes through
+whatever proxy vars are set in the calling shell (they rotate).
