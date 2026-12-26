@@ -635,6 +635,14 @@ function jobCommand(job) {
     case 'project-clean': return { bin: 'prun', argv: ['clean', '--force', '--project', p.folder] };
     case 'system-prune': return { bin: 'prun', argv: ['prune', '--days', String(p.days ?? 30), '--force'] };
     case 'container-exec': return { argv: ['exec', p.name, ...(p.command || [])], timeout_s: p.timeout_s || 30 };
+    case 'host-command': {
+      // O-L3: fixed argv from the HOST_COMMANDS allowlist — never
+      // client-supplied. bin 'host' spawns the binary directly (no
+      // nerdctl, no shell); runWorker branches on it below.
+      const spec = HOST_COMMANDS[p.command];
+      if (!spec) return { fail: `unknown host command: ${String(p.command)}` };
+      return { bin: 'host', argv: spec.argv, timeout_s: 30 };
+    }
     case 'image-remove': return { argv: ['rmi', p.ref] };
     case 'volume-remove': return { argv: ['volume', 'rm', p.name] };
     // ---- desktop apps (desktop-environment-design §4.2) ----
@@ -704,12 +712,15 @@ async function runWorker() {
     setImmediate(runWorker);
     return;
   }
+  // O-L3: host commands spawn the binary directly — no nerdctl, no
+  // namespace args, plain process env.
   const isPrun = spec.bin === 'prun';
-  const bin = isPrun ? PRUN_BIN : NERDCTL_BIN;
-  const binArgs = isPrun ? spec.argv : ['--namespace', NERDCTL_NS, ...spec.argv];
-  const binEnv = isPrun ? { ...process.env } : nerdctlEnv;
-  const binLabel = isPrun ? 'prun' : 'nerdctl';
-  await appendJobLog(next.id, `$ ${isPrun ? 'prun' : `nerdctl --namespace ${NERDCTL_NS}`} ${spec.argv.join(' ')}\n`);
+  const isHost = spec.bin === 'host';
+  const bin = isHost ? spec.argv[0] : isPrun ? PRUN_BIN : NERDCTL_BIN;
+  const binArgs = isHost ? spec.argv.slice(1) : isPrun ? spec.argv : ['--namespace', NERDCTL_NS, ...spec.argv];
+  const binEnv = isHost ? { ...process.env } : isPrun ? { ...process.env } : nerdctlEnv;
+  const binLabel = isHost ? spec.argv[0] : isPrun ? 'prun' : 'nerdctl';
+  await appendJobLog(next.id, `$ ${isHost ? spec.argv.join(' ') : (isPrun ? 'prun ' : `nerdctl --namespace ${NERDCTL_NS} `) + spec.argv.join(' ')}\n`);
   // ERROR HANDLING (polish): accumulate the child's output in memory as
   // well as the log file — the log appends are fire-and-forget, so the
   // file may not have flushed when the child closes and we classify.
@@ -857,6 +868,26 @@ async function readVersions() {
 async function prunAvailable() {
   try { await fsp.access(PRUN_BIN, fs.constants.X_OK); return true; } catch { return false; }
 }
+// O-L2 (approved 2026-12-27): GET /api/prun reports prun availability +
+// version for the Launcher prun tile ({available, version, path}).
+async function prunVersion() {
+  return new Promise((resolve) => {
+    execFile(PRUN_BIN, ['--version'], { timeout: 5000 }, (err, stdout) => {
+      if (err) return resolve(null);
+      const m = String(stdout).match(/(\d+\.\d+\.\d+)/);
+      resolve(m ? m[1] : (String(stdout).trim() || null));
+    });
+  });
+}
+// O-L3 (approved 2026-12-27): host-command job type (launcher-design
+// O-L3). Runs ONE approved host CLI via argv, no shell. This allowlist
+// is the whole surface: a command not listed here can never run, and no
+// client-supplied args are accepted — the argv is fixed server-side per
+// command. jq gets --version because bare jq would block on stdin.
+const HOST_COMMANDS = {
+  neofetch: { argv: ['neofetch'], label: 'neofetch' },
+  jq: { argv: ['jq', '--version'], label: 'jq --version' },
+};
 async function findProject(name) {
   const projects = await listProjects();
   return projects.find((x) => x.name === name) || null;
@@ -2601,6 +2632,12 @@ async function handle(req, res) {
       ]);
       return json(res, 200, { ok: true, at: nowIso(), host: HOST_LABEL, engine: eng, disk, mem, images: { count: images.items.length, error: images.error || null }, containers: { count: containers.items.length, error: containers.error || null }, volumes: { count: volumes.items.length, error: volumes.error || null }, dashboard_rss_bytes: rss, dashboard_rss_mb: rss ? Math.round(rss / 104857.6) / 10 : null });
     }
+    // O-L2: prun status for the Launcher prun tile.
+    if (method === 'GET' && p === '/api/prun') {
+      const available = await prunAvailable();
+      const version = available ? await prunVersion() : null;
+      return json(res, 200, { ok: true, available, version, path: available ? PRUN_BIN : null });
+    }
     if (method === 'GET' && p === '/api/projects') return json(res, 200, { ok: true, projects: await listProjects() });
     if (method === 'GET' && p === '/api/images') { const r = await listImages(); return json(res, 200, { ok: true, ...r }); }
     if (method === 'GET' && p === '/api/containers') { const r = await listContainers(); return json(res, 200, { ok: true, ...r }); }
@@ -3322,8 +3359,15 @@ async function handle(req, res) {
     }
     if (method === 'POST' && p === '/api/jobs') {
       const body = await readJsonBody(req);
-      const allowed = { 'run-probe': 1, 'image-prune': 1, 'volume-prune': 1, 'image-build': 1 };
+      const allowed = { 'run-probe': 1, 'image-prune': 1, 'volume-prune': 1, 'image-build': 1, 'host-command': 1 };
       if (!allowed[body.type]) return errJson(res, 400, 'unknown job type', String(body.type));
+      // O-L3: host-command — command must be in the HOST_COMMANDS
+      // allowlist; the argv is fixed server-side, never client-supplied.
+      if (body.type === 'host-command') {
+        if (!HOST_COMMANDS[body.command]) return errJson(res, 400, 'unknown host command', String(body.command));
+        const job = await enqueueJob('host-command', HOST_COMMANDS[body.command].label, { command: body.command });
+        return json(res, 200, { ok: true, job });
+      }
       if (body.type === 'run-probe') {
         if (!safeImageRef(body.image)) return errJson(res, 400, 'invalid image');
         const cmd = Array.isArray(body.command) ? body.command : ['echo', 'probe-ok'];

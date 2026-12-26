@@ -1,6 +1,7 @@
 #!/bin/bash
-# fetch-tool-debs.sh — regenerate dashboard/debs/ (the git + curl closure).
+# fetch-tool-debs.sh — regenerate dashboard/debs/ (the git + curl + neofetch + jq closure).
 # The dashboard image needs git (GitHub clone) + curl (.deb URL download)
+# + neofetch + jq (O-L3 host-command tiles run them inside the container)
 # + ca-certificates + openssl (without them git/curl cannot verify TLS:
 # "server certificate verification failed. CAfile: none"). Apt inside a
 # BuildKit build cannot be trusted on the VM (egress proxy 407 — the
@@ -27,7 +28,7 @@ mkdir -p "$STAGING" "$OUT"
 NERDCTL_TOML="$NERDCTL_TOML" "$NERDCTL" --namespace moby run --rm --network host \
   -e HTTP_PROXY -e HTTPS_PROXY -e http_proxy -e https_proxy -e NO_PROXY -e no_proxy \
   -v "$STAGING:/out" polymath/runtime:base-bookworm sh -c \
-  'set -e; apt-get update -qq; mkdir -p /out/archives; apt-get install --download-only -y --no-install-recommends -o Dir::Cache::archives=/out/archives git curl' \
+  'set -e; apt-get update -qq; mkdir -p /out/archives; apt-get install --download-only -y --no-install-recommends -o Dir::Cache::archives=/out/archives git curl neofetch jq' \
   || { echo "probe download failed"; exit 1; }
 cp "$STAGING"/archives/*.deb "$OUT"/
 chmod a+r "$OUT"/*.deb

@@ -83,7 +83,13 @@ function currentMode() {
     if (h === 'install') return 'simple';
     if (h === 'desktop' || h === 'launcher' || h === 'advanced' || h === 'simple' || h === 'analytics') return h;
     const m = localStorage.getItem(MODE_KEY);
-    return m === 'advanced' ? 'advanced' : m === 'launcher' ? 'launcher' : m === 'desktop' ? 'desktop' : m === 'analytics' ? 'analytics' : 'simple';
+    if (m === 'advanced' || m === 'launcher' || m === 'desktop' || m === 'analytics') return m;
+    // O-L1 (approved 2026-12-27): no saved choice yet — a phone opens on
+    // Launcher, a wider screen on Simple. 480 px is the dashboard's own
+    // phone breakpoint (style.css / theme.css @media max-width: 480px).
+    // A saved mode always wins over this default.
+    if (window.matchMedia && window.matchMedia('(max-width: 480px)').matches) return 'launcher';
+    return 'simple';
   } catch { return 'simple'; }
 }
 function showMode(mode) {

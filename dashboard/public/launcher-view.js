@@ -3,9 +3,12 @@
 // #view-launcher, badge fetching (§2), tap routing (mode/tab switch +
 // openAppUrl-style links). Exposes PM.loadLauncherView() only.
 // Must NOT define PM.renderLauncher (that is the launcher.js widget).
-// Communicates only through window.PM. No new backend routes are used:
-// prun / neofetch / jq have no route yet, so those tiles render disabled
-// with their §3 reason — never faked data.
+// Communicates only through window.PM.
+// O-L2 (approved 2026-12-27): the prun tile reads GET /api/prun and is
+// live when prun is available, disabled with its §3 reason when not.
+// O-L3 (approved 2026-12-27): neofetch / jq tiles run via the
+// host-command job type — tap enqueues the job, the output shows in
+// Advanced → Live logs. No route is faked, no data invented.
 'use strict';
 
 (function () {
@@ -52,6 +55,18 @@
 
   function openUrl(url) {
     if (url) window.open(url, '_blank', 'noopener');
+  }
+
+  // O-L3: run a CLI app via the host-command job type, then show the
+  // job + its real output in Advanced → Live logs.
+  async function runCli(cmd) {
+    try {
+      await api('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'host-command', command: cmd }) });
+    } catch (e) {
+      window.alert('Could not start ' + cmd + ': ' + e.message);
+      return;
+    }
+    goAdvanced('logs', null);
   }
 
   // ---- tap routing: tool tile -> Advanced tab + section ----
@@ -103,7 +118,7 @@
       // One /api/status + one /api/projects (+ /api/jobs for the Logs
       // badge, /api/networks for the Networks count, /api/issues for
       // the project badges, /api/global for the Dashboard port) per load.
-      const [status, pr, jobs, nets, issues, globalCfg, desktopApps, installs] = await Promise.all([
+      const [status, pr, jobs, nets, issues, globalCfg, desktopApps, installs, prunInfo] = await Promise.all([
         api('/api/status'),
         api('/api/projects'),
         api('/api/jobs').catch(() => ({ jobs: [] })),
@@ -112,6 +127,7 @@
         api('/api/global').catch(() => null),
         api('/api/desktop/apps').catch(() => null),
         api('/api/installs').catch(() => null),
+        api('/api/prun').catch(() => null),
       ]);
       const high = (issues.issues || []).filter((i) => i.severity === 'high');
       const projects = pr.projects || [];
@@ -146,8 +162,14 @@
           badgeHtml: esc(runningJobs ? runningJobs + ' running' : '—'),
           sub: 'jobs', onTap: () => goAdvanced('logs', null) },
         { id: 'prun', label: 'prun', mark: '>_',
-          disabled: true,
-          reason: 'No prun status route yet — backend must add GET /api/prun first.' },
+          // O-L2: live when GET /api/prun says available — badge shows
+          // the real version, tap opens Advanced → Maintenance (project
+          // actions run through prun there). Otherwise the §3.1 reason.
+          ...(prunInfo && prunInfo.available
+            ? { badgeHtml: esc('v' + (prunInfo.version || '?')), sub: 'Runtime runner',
+                onTap: () => goAdvanced('maint', null) }
+            : { disabled: true,
+                reason: 'No prun status route yet — backend must add GET /api/prun first.' }) },
       ];
 
       // ---- Installed apps (§3.2) ----
@@ -183,11 +205,13 @@
           sub: dashPort ? 'Port ' + dashPort : '',
           onTap: () => openUrl('http://' + location.hostname + ':' + (dashPort || location.port) + '/') },
         { id: 'neofetch', label: 'neofetch', mark: 'nf',
-          disabled: true,
-          reason: 'No route runs host commands yet — needs a backend job type first.' },
+          // O-L3: live — tap runs the host command, output in Live logs.
+          badgeHtml: 'CLI tool', sub: 'Tap to run',
+          onTap: () => runCli('neofetch') },
         { id: 'jq', label: 'jq', mark: 'jq',
-          disabled: true,
-          reason: 'No route runs host commands yet — needs a backend job type first.' },
+          // O-L3: live — tap runs `jq --version`, output in Live logs.
+          badgeHtml: 'CLI tool', sub: 'Tap to run',
+          onTap: () => runCli('jq') },
       ];
 
       // ---- Self-service installs (self-service-install-design §1.3) ----
