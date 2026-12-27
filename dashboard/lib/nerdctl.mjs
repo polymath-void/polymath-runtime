@@ -12,8 +12,22 @@ import { execFile } from 'node:child_process';
 // ---------------------------------------------------------------------------
 export const nerdctlEnv = { ...process.env, NERDCTL_TOML };
 export function nerdctl(args, { timeout = 15000 } = {}) {
+  // Nested `run` from inside the dashboard container: rootless containerd
+  // cannot create /sys/fs/cgroup/moby (the nerdctl default parent) —
+  // "Permission denied" (install verify step, 2026-12-27). Mirror the
+  // laptop nerdctl.sh wrapper: inject --cgroup-parent from CGROUP_PARENT
+  // when the caller did not already pass one. CGROUP_PARENT is set by
+  // start-dashboard-laptop.sh (the app.slice path, under the user's
+  // delegated cgroup, which rootless containerd CAN create). On the VM
+  // CGROUP_PARENT is unset, so behaviour there is unchanged.
+  let finalArgs = args;
+  const parent = process.env.CGROUP_PARENT;
+  if (parent && args.includes('run') && !args.some((a) => a === '--cgroup-parent' || a.startsWith('--cgroup-parent='))) {
+    const idx = args.indexOf('run');
+    finalArgs = [...args.slice(0, idx + 1), '--cgroup-parent', parent, ...args.slice(idx + 1)];
+  }
   return new Promise((resolve) => {
-    execFile(NERDCTL_BIN, ['--namespace', NERDCTL_NS, ...args], { env: nerdctlEnv, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(NERDCTL_BIN, ['--namespace', NERDCTL_NS, ...finalArgs], { env: nerdctlEnv, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
       resolve({ ok: !err, code: err ? (err.code ?? 1) : 0, stdout: stdout || '', stderr: stderr || '', error: err ? err.message : null, timedOut: !!err && !!err.killed });
     });
   });
