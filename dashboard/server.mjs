@@ -665,7 +665,11 @@ function jobCommand(job) {
         if (!safeContainerName(p.volume)) return { fail: `invalid volume name: ${p.volume}` };
         a.push('-v', `${p.volume}:/home/polymath`);
       }
-      a.push(p.image, p.program);
+      // Program is a SHELL command string (may contain args/quotes) —
+      // run it via sh -c so the shell parses it. Passing it as one argv
+      // element makes the OCI runtime look for a literal file with that
+      // whole name (spaces included) and fail.
+      a.push(p.image, 'sh', '-c', p.program);
       return { argv: a };
     }
     default: return null;
@@ -1411,6 +1415,20 @@ const INSTALL_CATALOG_FILE = path.join(DASHBOARD_DIR, 'install-catalog.json');
 const APT_KNOWN_FILE = path.join(DASHBOARD_DIR, 'apt-known.json');
 const DESKTOP_APPS_FILE = path.join(STATE_DIR, 'desktop-apps.json');
 const CTR_BIN = path.join(PROJECT_HOME, 'resources', 'runtime', 'bin', 'ctr');
+// containerd socket for `ctr` (which takes --address; nerdctl instead
+// reads it from NERDCTL_TOML). Without --address, ctr dials the DEFAULT
+// socket — on this VM that is the SYSTEM containerd (PodPitch's), not
+// ours: pulls land in the wrong store and overlayfs extract fails in
+// the sandbox (2026-12-27). Read the address from nerdctl.toml so VM
+// and laptop stay correct.
+function containerdAddress() {
+  try {
+    const m = fs.readFileSync(NERDCTL_TOML, 'utf8').match(/^\s*address\s*=\s*"([^"]+)"/m);
+    if (m) return m[1];
+  } catch { /* fall through to the default socket */ }
+  return '/run/containerd/containerd.sock';
+}
+const CTR_ADDR = containerdAddress();
 const INSTALL_TIMEOUT_S = 1800; // design §7: build timeout 30 min
 const REMOVE_TIMEOUT_S = 600;
 const DEB_MAX_BYTES = 500 * 1024 * 1024;
@@ -1419,6 +1437,14 @@ const DISK_MIN_FREE_BYTES = 2 * 1024 * 1024 * 1024;
 const PROXY_ENV_KEYS = ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'NO_PROXY', 'no_proxy', 'ALL_PROXY', 'all_proxy'];
 const INSTALL_STEPS = ['resolve', 'fetch', 'generate', 'build', 'verify', 'register'];
 const HUB_INSTALL_STEPS = ['resolve', 'fetch', 'generate', 'verify', 'register']; // Hub: no build, the pulled image IS the app
+// .deb-to-container (generic runtime install, Shuvo's correction 2026-12-27
+// ~06:23): NO per-app Dockerfile for .deb/apt apps. One generic
+// app-runner image; apt installs the app at RUNTIME inside a container
+// from it, the launcher detects the entry point, and the container is
+// committed to a per-app image (nerdctl commit). No buildkit, no per-app
+// build step. GitHub repos KEEP the Dockerfile build (the repo HAS one).
+const APP_RUNNER_IMAGE = 'polymath/runtime:app-runner-1';
+const RUNTIME_INSTALL_STEPS = ['resolve', 'fetch', 'runtime-install', 'commit', 'register'];
 const REMOVE_STEPS = ['stop', 'remove-container', 'remove-image', 'delete-files', 'remove-catalog', 'remove-volume', 'remove-record'];
 const KIND_VALUES = new Set(['gui', 'cli', 'server']);
 const DEBIAN_PKG_RE = /^[a-z0-9][a-z0-9.+_-]*$/;
@@ -1450,14 +1476,23 @@ async function spawnLogged(jobId, bin, argv, { env, timeoutMs } = {}) {
   return new Promise((resolve) => {
     const child = spawn(bin, argv, { env: env || process.env });
     let timer = null, timedOut = false;
-    if (timeoutMs) timer = setTimeout(() => { timedOut = true; try { child.kill('SIGKILL'); } catch { /* gone */ } }, timeoutMs);
-    child.stdout.on('data', (d) => appendJobLog(jobId, d.toString('utf8')));
-    child.stderr.on('data', (d) => appendJobLog(jobId, d.toString('utf8')));
-    child.on('error', (e) => { if (timer) clearTimeout(timer); appendJobLog(jobId, `spawn error: ${e.message}\n`); resolve({ code: 1, timedOut: false, spawnError: e.message }); });
+    // Accumulate output (capped) so callers can quote the REAL error in
+    // the thrown message — a generic fallback ("not in bookworm") cost
+    // hours by misdiagnosing a proxy 407 (Chrome fetch, 2026-12-27).
+    let output = '';
+    const feed = (d) => {
+      const s = d.toString('utf8');
+      appendJobLog(jobId, s);
+      output += s;
+      if (output.length > 8192) output = output.slice(-8192);
+    };
+    child.stdout.on('data', feed);
+    child.stderr.on('data', feed);
+    child.on('error', (e) => { if (timer) clearTimeout(timer); appendJobLog(jobId, `spawn error: ${e.message}\n`); resolve({ code: 1, timedOut: false, spawnError: e.message, output }); });
     child.on('close', (c) => {
       if (timer) clearTimeout(timer);
-      if (timedOut) { appendJobLog(jobId, `timeout after ${Math.round(timeoutMs / 1000)}s — killed\n`); resolve({ code: 124, timedOut: true }); }
-      else resolve({ code: c ?? 1, timedOut: false });
+      if (timedOut) { appendJobLog(jobId, `timeout after ${Math.round(timeoutMs / 1000)}s — killed\n`); resolve({ code: 124, timedOut: true, output }); }
+      else resolve({ code: c ?? 1, timedOut: false, output });
     });
   });
 }
@@ -1548,16 +1583,43 @@ async function assertBaseImageBuilt(image) {
 // option), with the proxy env passed through so apt can fetch.
 function probeArgv(script, args, mounts) {
   const a = ['run', '--rm', '--network', 'host'];
-  for (const k of PROXY_ENV_KEYS) a.push('-e', k);
+  // NO proxy -e flags here (2026-12-27): the cell auto-injects a FRESH
+  // egress-proxy credential into every container at creation, and an
+  // explicit -e overrides it with the dashboard's own credential — which
+  // is stale minutes after the dashboard starts (the password rotates),
+  // so apt inside the probe gets 407 Proxy Authentication Required while
+  // host apt/curl work fine. With no -e, the cell injects a fresh
+  // credential and apt-get update succeeds. (On the laptop there is no
+  // egress proxy, so nothing is lost there either.)
   for (const [hostDir, contDir] of (mounts || [])) a.push('-v', `${hostDir}:${contDir}`);
   a.push('polymath/runtime:base-bookworm', 'sh', '-c', script, 'sh', ...(args || []));
   return a;
+}
+// Diagnostic, printed INSIDE the fetch container: does the container
+// actually have a credentialed proxy? (The Chrome 407 was a stale/missing
+// credential — the dashboard's startup env goes stale as credentials
+// rotate, so never assume the chain works; the container's env is the
+// truth.) Checks BOTH cases — the cell may inject either. The password
+// is never printed — only whether '@' (user:pass@) is present.
+const PROXY_CHECK_LINE = 'echo "proxy-check: http_proxy=$(case "$http_proxy" in *@*) echo creds;; *) echo no-creds;; esac) HTTP_PROXY=$(case "$HTTP_PROXY" in *@*) echo creds;; *) echo no-creds;; esac)"';
+// Pull the real apt error lines out of probe output for an honest error
+// message: the `E:` / `Failed to fetch` / 407 lines, not a generic
+// fallback. Falls back to the last non-empty lines.
+function aptErrorLines(output) {
+  const lines = String(output || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const err = lines.filter((l) => /^(E:|W: .*Failed|Failed to fetch|Err:)/.test(l) || /407/.test(l));
+  const use = (err.length ? err : lines.slice(-3)).slice(0, 4);
+  return use.length ? use.join(' ') : 'apt failed (no output captured — see the job log)';
 }
 async function probeCapture(script, args, { timeoutMs = 600000, mounts = null } = {}) {
   return execFileAsync(NERDCTL_BIN, ['--namespace', NERDCTL_NS, ...probeArgv(script, args, mounts)], { timeout: timeoutMs, env: nerdctlEnv });
 }
 async function probeStream(jobId, script, args, { timeoutMs = 600000, mounts = null } = {}) {
-  return spawnLogged(jobId, NERDCTL_BIN, ['--namespace', NERDCTL_NS, ...probeArgv(script, args, mounts)], { timeoutMs });
+  // Same env as probeCapture: without NERDCTL_TOML the nerdctl call
+  // goes to the system containerd and the fetch fails with
+  // "failed to resolve image: pull access denied ... insufficient_scope"
+  // (2026-12-27 — the test server starts without NERDCTL_TOML in env).
+  return spawnLogged(jobId, NERDCTL_BIN, ['--namespace', NERDCTL_NS, ...probeArgv(script, args, mounts)], { timeoutMs, env: nerdctlEnv });
 }
 function parsePolicyCandidate(text) {
   const m = String(text || '').match(/^\s*Candidate:\s*(\S+)\s*$/m);
@@ -1589,10 +1651,59 @@ async function dpkgDebInfo(file) {
   return { ok: true, package: get('Package'), version: get('Version'), arch: get('Architecture'), depends: get('Depends'), description: get('Description') };
 }
 
+// UNIFIED ENTRY POINT (one rule for every packaged app): the entry point
+// is the package's own declared entry point — the .desktop file's Exec
+// line, with % field codes stripped. Never invented by us. Returns null
+// when the package ships no .desktop file (caller falls back to the
+// binary name). Host dpkg-deb reads any .deb, no container needed.
+async function debDesktopExec(debPath) {
+  const r = await execFileAsync('sh', ['-c', 'dpkg-deb --fsys-tarfile "$1" | tar -xO ./usr/share/applications/*.desktop 2>/dev/null | head -60', 'sh', debPath], { timeout: 30000 });
+  if (!r.ok || !r.stdout) return null;
+  const m = r.stdout.match(/^Exec\s*=\s*(.+)$/m);
+  if (!m) return null;
+  const exec = m[1].trim().replace(/\s*%[a-zA-Z]\s*/g, ' ').trim();
+  return exec || null;
+}
+
 // ---- GitHub detect (design §3a) ----
 // Synchronous, before any install starts. Depth-1 clone into staging,
 // read-only scan, staging deleted on reply. Never executes repo code.
 const DETECTIONS = new Map();
+// Join a command argv array into ONE shell string for `sh -c`.
+// Elements with spaces or shell metacharacters must be quoted, or the
+// shell splits them: ["nginx","-g","daemon off;"] joined with plain
+// spaces runs as `nginx -g daemon off;` and nginx dies with
+// `invalid option: "off"` (docker-nginx-hello-world, 2026-12-27).
+function joinShellCmd(arr) {
+  return (arr || []).map((x) => {
+    const s = String(x);
+    return /[\s"'$`\\!#&*();<>|]/.test(s) ? `'${s.replace(/'/g, `'\\''`)}'` : s;
+  }).join(' ');
+}
+// Default command of a base image, from its stored config — the same
+// inspect pattern fetchHub uses. Returns { present, cmd, entrypoint }:
+// present=false when the image is not in the local store and could not
+// be pulled. If the base image is not on this host, it is pulled first
+// (a public base image — the build would pull it anyway; `ctr` is the
+// working pull path on the VM, nerdctl pull is broken). Without this the
+// Dockerfile's missing CMD/ENTRYPOINT cannot be resolved at all.
+async function baseImageDefaultCommand(ref) {
+  let insp = await nerdctl(['inspect', ref], { timeout: 60000 });
+  if (!insp.ok) {
+    const pull = await execFileAsync(CTR_BIN, ['--address', CTR_ADDR, '--namespace', NERDCTL_NS, 'images', 'pull', ref], { timeout: 600000 });
+    if (!pull.ok) return { present: false, cmd: null, entrypoint: null };
+    insp = await nerdctl(['inspect', ref], { timeout: 60000 });
+    if (!insp.ok) return { present: false, cmd: null, entrypoint: null };
+  }
+  try {
+    const arr = JSON.parse(insp.stdout);
+    const first = Array.isArray(arr) ? arr[0] : arr;
+    const cfg = (first && first.Config) || null;
+    const cmd = cfg && Array.isArray(cfg.Cmd) && cfg.Cmd.length ? joinShellCmd(cfg.Cmd) : null;
+    const entry = cfg && Array.isArray(cfg.Entrypoint) && cfg.Entrypoint.length ? joinShellCmd(cfg.Entrypoint) : null;
+    return { present: true, cmd, entrypoint: entry };
+  } catch { return { present: true, cmd: null, entrypoint: null }; }
+}
 async function detectGitHubRepo(repoUrl) {
   const m = String(repoUrl || '').trim().match(GITHUB_URL_RE);
   if (!m) throw new InstallError(400, "That is not a GitHub repo link — paste the repo's main page link.");
@@ -1665,7 +1776,7 @@ async function detectGitHubRepo(repoUrl) {
       const cmds = [...dockerfile.matchAll(/^CMD\s+(.+)$/gm)];
       if (cmds.length) {
         const last = cmds[cmds.length - 1][1].trim();
-        try { const arr = JSON.parse(last); runCommand = Array.isArray(arr) ? arr.join(' ') : last; } catch { runCommand = last; }
+        try { const arr = JSON.parse(last); runCommand = Array.isArray(arr) ? joinShellCmd(arr) : last; } catch { runCommand = last; }
       }
       // ENTRYPOINT is the run command when there is no CMD (e.g.
       // http-party/http-server uses ENTRYPOINT ["node", "./bin/http-server"]
@@ -1676,7 +1787,20 @@ async function detectGitHubRepo(repoUrl) {
       const entries = [...dockerfile.matchAll(/^ENTRYPOINT\s+(.+)$/gm)];
       if (entries.length) {
         const last = entries[entries.length - 1][1].trim();
-        try { const arr = JSON.parse(last); entrypoint = Array.isArray(arr) ? arr.join(' ') : last; } catch { entrypoint = last; }
+        try { const arr = JSON.parse(last); entrypoint = Array.isArray(arr) ? joinShellCmd(arr) : last; } catch { entrypoint = last; }
+      }
+      // No CMD and no ENTRYPOINT in the repo Dockerfile (e.g.
+      // Einsteinish/docker-nginx-hello-world is just FROM nginx + COPY):
+      // the built image inherits the BASE image's default command, so
+      // resolve it from the base image's config. Without this the
+      // generator wrote run.command "true" and the container ran `true`
+      // and exited in 1 s while nginx never started (2026-12-27).
+      if (!runCommand && !entrypoint && fromLine && !fromLine.startsWith('-')) {
+        const baseCfg = await baseImageDefaultCommand(fromLine);
+        if (baseCfg.cmd) runCommand = baseCfg.cmd;
+        else if (baseCfg.entrypoint) entrypoint = baseCfg.entrypoint;
+        else if (baseCfg.present) unsupportedReason = `This Dockerfile has no CMD or ENTRYPOINT, and its base image (${fromLine}) has no default command either — I can't tell what the app runs. Add a CMD to the Dockerfile.`;
+        else unsupportedReason = `This Dockerfile has no CMD or ENTRYPOINT, and its base image (${fromLine}) is not on this host, so I can't tell what the app runs. Add a CMD to the Dockerfile, or pull the base image first.`;
       }
     } else if (pkgJson) {
       if (!lockfile) unsupportedReason = 'This Node app has no lockfile — I install from the lockfile so the build is reproducible. Ask the repo owner for one, or install from its Dockerfile.';
@@ -1879,11 +2003,14 @@ function genInstallYaml(p) {
   // the build with "missing field `run`" (seen on http-party/http-server,
   // 2026-12-26). When the repo gives no run command (Dockerfile with
   // ENTRYPOINT but no CMD), the image's ENTRYPOINT is the run command.
-  // If neither exists, `true` keeps the yaml valid — the container then
-  // runs the image default (verify uses p.runCommand, null here, so it
-  // runs the image default too); a genuinely un-runnable image fails at
-  // verify, not at build validation.
-  const runCmd = p.runCommand || p.entrypoint || 'true';
+  // If neither exists, FAIL FAST here — writing `true` (the old fallback)
+  // made the container run `true` and exit in 1 s while the real app
+  // never started (docker-nginx-hello-world, 2026-12-27). Detect is
+  // supposed to resolve the base image's default command first; reaching
+  // here with nothing means detect missed it, and a silent `true` would
+  // install a dead app.
+  const runCmd = p.runCommand || p.entrypoint;
+  if (!runCmd) throw new Error(`No run command for ${p.appId} — the source gives no CMD/ENTRYPOINT and no default could be determined. Add a CMD to the Dockerfile or pick a runnable command.`);
   lines.push('run:');
   lines.push(`  command: ${JSON.stringify(runCmd)}`);
   if (p.port) {
@@ -1900,7 +2027,14 @@ function genInstallYaml(p) {
   // Intended policy; the launch path records the actual one (design
   // §4.2 network note — on the VM adapter prun maps every mode to host).
   lines.push(`  network: ${p.kind === 'cli' ? 'internal-only' : 'full'}`);
-  lines.push(`  readonly_rootfs: ${p.readonlyRootfs === false ? 'false' : 'true'}`);
+  // Installed apps need a writable rootfs to actually run: nginx needs
+  // /var/cache/nginx + /var/log/nginx, GUI apps need ~/.config. prun's
+  // --read-only only gives a writable /tmp tmpfs, so readonly_rootfs:
+  // true makes Start fail (nginx emerg: mkdir /var/cache/nginx failed,
+  // read-only file system) while the install's own verify — which runs
+  // without the sandbox — passes. Desktop launch already uses false for
+  // gui/Chrome (Firefox precedent, design §4). Default false for installs.
+  lines.push(`  readonly_rootfs: ${p.readonlyRootfs === true ? 'true' : 'false'}`);
   lines.push('  cap_drop: ["NET_RAW", "MKNOD"]');
   lines.push('  # Quoted: unquoted `no` is boolean false in YAML 1.1 parsers.');
   lines.push('  restart: "no"');
@@ -1912,12 +2046,16 @@ async function genInstallDockerfile(p, dir) {
   if (p.dockerTemplate === 'apt-closure') {
     body = head([
       `# Installed from apt: ${p.package} ${p.pkgVersion} (bookworm). Method: apt.`,
-      '# .debs downloaded on the host (egress-proxy 407: apt inside the build',
-      '# cannot be trusted on the VM) and SHA256-checked by apt against Packages.gz.',
+      '# UNIFIED INSTALL PROCEDURE (one for every app): apt installs the',
+      '# downloaded .debs and resolves their dependencies itself, in',
+      '# dependency order. Never bare `dpkg -i` for resolution — it does',
+      '# not resolve deps, so ordering breaks (Chrome: systemd pre-depends',
+      '# on libssl3 unpacked-but-unconfigured). The closure was downloaded',
+      '# on the host by the fetch probe; apt here only installs local files.',
       `# Reinstall regenerates this file. See apps/${p.appId}/install.json.`,
       'FROM polymath/runtime:base-bookworm',
       'COPY debs/ /tmp/debs/',
-      'RUN if ls /tmp/debs/*.deb >/dev/null 2>&1; then dpkg -i /tmp/debs/*.deb; fi && rm -rf /tmp/debs',
+      'RUN apt-get install -y --no-install-recommends /tmp/debs/*.deb && rm -rf /tmp/debs && apt-get clean && rm -rf /var/lib/apt/lists/*',
     ]);
   } else if (p.dockerTemplate === 'apt-direct') {
     body = head([
@@ -1928,31 +2066,22 @@ async function genInstallDockerfile(p, dir) {
       '    && apt-get clean && rm -rf /var/lib/apt/lists/*',
     ]);
   } else if (p.dockerTemplate === 'deb') {
-    if (hasEgressProxy()) {
-      // VM closure variant (design §3c): the Depends closure is already
-      // installed by dpkg -i, so apt-get -f is a safety net only — it
-      // must not fail the build when the VM egress proxy refuses it
-      // (407). The laptop path uses the design's plain `apt-get -f`.
-      body = head([
-        `# Installed from .deb: ${p.package} ${p.pkgVersion}. Method: deb.`,
-        '# Depends closure downloaded on the host (same proxy-407 reason as apt)',
-        '# and installed with dpkg -i; apt-get -f below is a safety net only.',
-        `# Reinstall regenerates this file. See apps/${p.appId}/install.json.`,
-        'FROM polymath/runtime:base-bookworm',
-        'COPY debs/ /tmp/debs/',
-        'RUN dpkg -i /tmp/debs/*.deb && rm -rf /tmp/debs',
-        'RUN (apt-get update && apt-get install -f -y --no-install-recommends && apt-get clean && rm -rf /var/lib/apt/lists/*) || echo "note: apt -f safety net skipped (proxy/offline) — closure already installed"',
-      ]);
-    } else {
-      body = head([
-        `# Installed from .deb: ${p.package} ${p.pkgVersion}. Method: deb.`,
-        'FROM polymath/runtime:base-bookworm',
-        'COPY debs/ /tmp/debs/',
-        'RUN dpkg -i /tmp/debs/*.deb || true',
-        'RUN apt-get update && apt-get install -f -y --no-install-recommends \\',
-        '    && apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/debs',
-      ]);
-    }
+    // ONE template for VM and laptop (unified install procedure): apt
+    // installs the .deb + its downloaded Depends closure and resolves
+    // them in dependency order. No bare `dpkg -i`, no `|| true` + `-f`
+    // safety net — that pair hid ordering failures instead of fixing
+    // them (Chrome, 2026-12-27). The closure was downloaded on the
+    // host by the fetch probe (VM) or resolves from the repos directly
+    // (laptop, direct network).
+    body = head([
+      `# Installed from .deb: ${p.package} ${p.pkgVersion}. Method: deb.`,
+      '# UNIFIED INSTALL PROCEDURE (one for every app): apt installs the',
+      '# local .debs and resolves dependencies itself, in order.',
+      `# Reinstall regenerates this file. See apps/${p.appId}/install.json.`,
+      'FROM polymath/runtime:base-bookworm',
+      'COPY debs/ /tmp/debs/',
+      'RUN apt-get install -y --no-install-recommends /tmp/debs/*.deb && rm -rf /tmp/debs && apt-get clean && rm -rf /var/lib/apt/lists/*',
+    ]);
   } else if (p.dockerTemplate === 'node') {
     body = head([
       `# Installed from GitHub: ${p.repoUrl} (${p.commit})`,
@@ -2058,10 +2187,22 @@ async function verifyServer(ctx) {
   const r = await nerdctl(runArgs, { timeout: 600000 });
   if (!r.ok) throw new Error(r.timedOut ? 'The engine did not start the verify container in time (10 min). The engine is busy; try again.' : `The container would not start: ${(r.stderr || '').trim().split('\n').slice(-3).join(' ')}`);
   try {
+    // Fail fast if the container exits right away (e.g. it ran `true`
+    // and exited in 1 s) — do not wait out the HTTP timeout first.
+    await sleep(3000);
+    if (!await containerUp(name)) {
+      const log = await nerdctl(['logs', '--tail', '20', name], { timeout: 30000 });
+      throw new Error(`The container exited right after starting — see the last log lines: ${(log.stdout || log.stderr || '').trim().split('\n').slice(-5).join(' ') || '(no log output)'}`);
+    }
     if (p.port) {
       const ok = await waitHttp200(p.port, 30000);
       if (!ok) throw new Error(`The container is running but nothing answers on port ${p.port} after 30 s.`);
-      await appendJobLog(ctx.job.id, `verify: HTTP 200 on port ${p.port}\n`);
+      // The HTTP 200 alone proves nothing: the host may already answer
+      // on that port (host nginx on :80 gave a FALSE POSITIVE for
+      // docker-nginx-hello-world while its container had already exited,
+      // 2026-12-27). The container itself must still be Up.
+      if (!await containerUp(name)) throw new Error(`The container exited after starting — the HTTP 200 on port ${p.port} did not come from this app (something else on this host already answers on that port). See the container log.`);
+      await appendJobLog(ctx.job.id, `verify: HTTP 200 on port ${p.port} from a running container\n`);
     } else {
       await sleep(15000);
       if (!await containerUp(name)) throw new Error('The container exited after starting — see the container log.');
@@ -2072,28 +2213,75 @@ async function verifyServer(ctx) {
     if (!rm.ok) await appendJobLog(ctx.job.id, `verify: warning — could not remove verify container ${name} (leftover blocks image removal; remove will clean it)\n`);
   }
 }
+// ---- Xpra window list via a probe container (no nerdctl exec) ----
+// `nerdctl exec` into the xpra container is broken on the VM ("OCI
+// runtime exec failed"), so xpraInfoWindows() throws and verifyGui used
+// to pass GUI installs on container-Up alone — a false positive (vlc,
+// 2026-12-27: the container stayed Up headless with no window). This
+// probe runs xwininfo from a throwaway container that shares the Xpra
+// socket volume — `nerdctl run` works where `nerdctl exec` does not.
+// Image: polymath/probe-xwininfo:1 (probe-xwininfo/Dockerfile).
+const PROBE_XWININFO_IMAGE = 'polymath/probe-xwininfo:1';
+function parseXwininfoTree(text) {
+  const wins = [];
+  for (const line of String(text || '').split('\n')) {
+    const m = line.match(/^\s*(0x[0-9a-f]+)\s+"([^"]*)"/);
+    if (m) wins.push({ wid: m[1], title: m[2] });
+  }
+  return wins;
+}
+async function xpraWindowsViaProbe() {
+  const r = await nerdctl(['run', '--rm', '--network', 'host', '-v', 'polymath-xpra-sockets:/tmp/.X11-unix', '-e', 'DISPLAY=:100', PROBE_XWININFO_IMAGE, 'xwininfo', '-root', '-tree'], { timeout: 600000 });
+  if (!r.ok) {
+    const detail = (r.stderr || r.error || '').trim().split('\n').slice(-2).join(' ');
+    throw new Error(`xwininfo probe failed: ${detail || 'probe container did not run'} (image ${PROBE_XWININFO_IMAGE} built? see probe-xwininfo/README.md)`);
+  }
+  return parseXwininfoTree(r.stdout);
+}
+// Wait for a NEW window (one whose id is not in beforeWids) by running
+// ONE detached probe container that polls xwininfo itself — a probe per
+// poll would pay the VM's slow container-create cost every 5 s. The
+// probe exits 0 the moment a new window appears, 1 on timeout.
+async function waitNewXpraWindowViaProbe(beforeWids, timeoutMs) {
+  const before = [...beforeWids].join(' ');
+  const name = `probe-wait-${Date.now().toString(36)}`;
+  const secs = Math.max(5, Math.floor(timeoutMs / 1000));
+  const script = 'before="$BEFORE_WIDS"; end=$(( $(date +%s) + TIMEOUT_S )); while [ $(date +%s) -lt $end ]; do for id in $(xwininfo -root -tree 2>/dev/null | grep -oE "0x[0-9a-f]+" | sort -u); do case " $before " in *" $id "*) ;; *) echo "NEW $id"; exit 0;; esac; done; sleep 2; done; exit 1';
+  const r = await nerdctl(['run', '-d', '--name', name, '--network', 'host', '-v', 'polymath-xpra-sockets:/tmp/.X11-unix', '-e', 'DISPLAY=:100', '-e', `BEFORE_WIDS=${before}`, '-e', `TIMEOUT_S=${secs}`, PROBE_XWININFO_IMAGE, 'sh', '-c', script], { timeout: 600000 });
+  if (!r.ok) throw new Error(`window-wait probe would not start: ${(r.stderr || '').trim().split('\n').slice(-2).join(' ')}`);
+  try {
+    const w = await nerdctl(['wait', name], { timeout: timeoutMs + 300000 });
+    const code = parseInt(String(w.stdout || '').trim(), 10);
+    return w.ok && code === 0;
+  } finally {
+    await nerdctl(['rm', '-f', name], { timeout: 30000 }).catch(() => {});
+  }
+}
 async function verifyGui(ctx) {
   const p = ctx.job.params;
   const container = `polymath-${p.appId}`;
   await nerdctl(['rm', '-f', container], { timeout: 30000 });
-  let before = new Set();
-  let xpraUp = true;
-  try { before = new Set((await xpraInfoWindows()).map((w) => String(w.wid))); } catch { xpraUp = false; }
+  // Window list, exec first (fast where it works — the laptop), probe
+  // second (works on the VM where exec is broken). If NEITHER works the
+  // window cannot be proven and the install FAILS — a GUI install must
+  // never pass on container-Up alone (vlc false positive, 2026-12-27).
+  let before = null, winMethod = null;
+  try { before = new Set((await xpraInfoWindows()).map((w) => String(w.wid))); winMethod = 'exec'; }
+  catch {
+    try { before = new Set((await xpraWindowsViaProbe()).map((w) => String(w.wid))); winMethod = 'probe'; }
+    catch (e) { throw new Error(`${p.appId} installed but the Xpra window list is unavailable (${e.message}) — the window cannot be proven, so the install cannot be verified.`); }
+  }
   const args = ['run', '-d', '--name', container, '--network', 'host', '-v', 'polymath-xpra-sockets:/tmp/.X11-unix', '-e', 'DISPLAY=:100', '--memory', `${p.memoryMb || 512}m`];
   if (p.shmMb) args.push('--shm-size', `${p.shmMb}m`);
-  args.push(p.image, p.program || p.runCommand);
+  args.push(p.image, 'sh', '-c', p.program || p.runCommand);
   const r = await nerdctl(args, { timeout: 600000 });
   if (!r.ok) throw new Error(r.timedOut ? 'The engine did not start the GUI verify container in time (10 min). The engine is busy; try again.' : `The GUI container would not start: ${(r.stderr || '').trim().split('\n').slice(-3).join(' ')}`);
   try {
-    if (xpraUp) {
-      const seen = await waitNewXpraWindow(before, 60000);
-      if (!seen) throw new Error(`${p.appId} installed but no window appeared in 60 s. The container is stopped — see the full log.`);
-      await appendJobLog(ctx.job.id, 'verify: window appeared on the Xpra screen\n');
-    } else {
-      await sleep(10000);
-      if (!await containerUp(container)) throw new Error(`${p.appId} installed but the container exited — see the full log.`);
-      await appendJobLog(ctx.job.id, 'verify: Xpra window check could not run (screen down) — container still Up after 10 s\n');
-    }
+    const seen = winMethod === 'probe'
+      ? await waitNewXpraWindowViaProbe(before, 120000)
+      : await waitNewXpraWindow(before, 60000);
+    if (!seen) throw new Error(`${p.appId} installed but no window appeared on the Xpra screen in ${winMethod === 'probe' ? 120 : 60} s. The container is stopped — see the full log.`);
+    await appendJobLog(ctx.job.id, `verify: window appeared on the Xpra screen (${winMethod})\n`);
   } finally {
     await nerdctl(['stop', container], { timeout: 30000 });
   }
@@ -2115,35 +2303,15 @@ async function installResolve(ctx) {
 }
 async function fetchApt(ctx) {
   const p = ctx.job.params;
-  const dir = hostPath(appFolder(p.appId));
-  const staging = path.join(INSTALL_STAGING_DIR, p.appId + '-debs');
-  await fsp.mkdir(path.join(dir, 'debs'), { recursive: true });
-  await fsp.mkdir(staging, { recursive: true });
-  if (!hasEgressProxy()) {
-    ctx.closure = false;
-    await appendJobLog(ctx.job.id, 'fetch: direct network on this host — apt runs inside the build (no closure download)\n');
-    return;
-  }
-  ctx.closure = true;
+  // .deb-to-container (generic runtime install): NO closure download, NO
+  // probe, NO per-app Dockerfile. apt installs the package at RUNTIME
+  // inside a container from the generic app-runner image, where it
+  // resolves dependencies from the Debian repos exactly like normal
+  // Linux. The launcher detects the entry point from the installed
+  // .desktop file at runtime. This step just records the package.
   const spec = p.pkgVersion ? `${p.package}=${p.pkgVersion}` : p.package;
-  const rec = p.recommends ? '' : '--no-install-recommends';
-  const script = 'set -e\napt-get update -qq\nmkdir -p /out/archives\napt-get install --download-only -y ' + rec + ' -o Dir::Cache::archives=/out/archives "$1"\nls /out/archives/*.deb 2>/dev/null || echo NO_DEBS';
-  const r = await probeStream(ctx.job.id, script, [spec], { timeoutMs: 600000, mounts: [[staging, '/out']] });
-  if (r.code !== 0) {
-    if (r.timedOut) throw new Error(`Could not download ${p.package}'s packages — the download timed out after 10 minutes. Try again.`);
-    throw new Error(`Could not download ${p.package}'s packages — apt failed (see the log above). If it says proxy 407, the proxy credential is stale — try again.`);
-  }
-  const debs = (await fsp.readdir(path.join(staging, 'archives')).catch(() => [])).filter((f) => f.endsWith('.deb'));
-  if (!debs.length) {
-    await appendJobLog(ctx.job.id, `fetch: nothing to download — ${p.package} is already in the base image\n`);
-  } else {
-    await appendJobLog(ctx.job.id, `fetch: ${debs.length} .deb(s) downloaded on the host (apt verified SHA256 against bookworm Packages)\n`);
-  }
-  for (const f of debs) {
-    await fsp.copyFile(path.join(staging, 'archives', f), path.join(dir, 'debs', f));
-    await fsp.chmod(path.join(dir, 'debs', f), 0o644).catch(() => {});
-  }
-  ctx.debs = debs;
+  ctx.runtimeSpec = spec;
+  await appendJobLog(ctx.job.id, `fetch: ${spec} will install at runtime in the generic app-runner container (apt resolves deps from the repos)\n`);
 }
 async function fetchDeb(ctx) {
   const p = ctx.job.params;
@@ -2152,34 +2320,22 @@ async function fetchDeb(ctx) {
   const mainName = path.basename(p.debFile);
   await fsp.copyFile(p.debFile, path.join(dir, 'debs', mainName));
   await fsp.chmod(path.join(dir, 'debs', mainName), 0o644).catch(() => {});
-  ctx.debs = [mainName];
-  // The staged copy is now inside the project — drop the staging file.
+  // .deb-to-container: the .deb is staged here and mounted into the
+  // generic app-runner container at runtime-install time. NO probe, NO
+  // dependency-closure download, NO per-app Dockerfile — apt installs
+  // the .deb inside the container and resolves deps from the repos.
+  // The launcher detects the entry point from the installed .desktop
+  // file at runtime. The staged copy is now inside the project — drop
+  // the staging file.
   await fsp.unlink(p.debFile).catch(() => {});
-  if (!hasEgressProxy()) {
-    ctx.closure = false;
-    await appendJobLog(ctx.job.id, 'fetch: direct network — apt-get -f runs inside the build\n');
-    return;
-  }
-  ctx.closure = true;
-  const staging = path.join(INSTALL_STAGING_DIR, p.appId + '-debs');
-  await fsp.mkdir(staging, { recursive: true });
-  await fsp.mkdir(path.join(staging, 'archives'), { recursive: true });
-  // apt resolves the .deb's Depends from the repos and downloads only
-  // the missing ones; the .deb itself is mounted in at /mnt/app.deb.
-  await fsp.copyFile(path.join(dir, 'debs', mainName), path.join(staging, 'app.deb'));
-  const script = 'set -e\napt-get update -qq\nmkdir -p /out/archives\napt-get install --download-only -y --no-install-recommends -o Dir::Cache::archives=/out/archives /mnt/app.deb\nls /out/archives/*.deb 2>/dev/null || echo NO_DEBS';
-  const r = await probeStream(ctx.job.id, script, [], { timeoutMs: 600000, mounts: [[staging, '/out'], [staging, '/mnt']] });
-  if (r.code !== 0) {
-    if (r.timedOut) throw new Error(`Could not resolve ${p.package}'s dependencies — the download timed out after 10 minutes. Try again.`);
-    throw new Error(`${p.package} needs a package that is not in bookworm, or apt failed (see the log above). The install cannot finish.`);
-  }
-  const deps = (await fsp.readdir(path.join(staging, 'archives')).catch(() => [])).filter((f) => f.endsWith('.deb'));
-  await appendJobLog(ctx.job.id, `fetch: ${deps.length} dependency .deb(s) downloaded on the host\n`);
-  for (const f of deps) {
-    await fsp.copyFile(path.join(staging, 'archives', f), path.join(dir, 'debs', f));
-    await fsp.chmod(path.join(dir, 'debs', f), 0o644).catch(() => {});
-  }
-  ctx.debs = [mainName, ...deps];
+  ctx.runtimeDeb = path.join(dir, 'debs', mainName);
+  ctx.runtimeDebName = mainName;
+  // Package name (for the record + the launcher's dpkg lookup).
+  try {
+    const info = await dpkgDebInfo(ctx.runtimeDeb);
+    if (info && info.package) p.package = info.package;
+  } catch { /* keep the route's package name */ }
+  await appendJobLog(ctx.job.id, `fetch: staged ${mainName} — apt will install it at runtime in the generic app-runner container\n`);
 }
 async function fetchGithub(ctx) {
   const p = ctx.job.params;
@@ -2215,7 +2371,7 @@ async function fetchGithub(ctx) {
 }
 async function fetchHub(ctx) {
   const p = ctx.job.params;
-  const r = await spawnLogged(ctx.job.id, CTR_BIN, ['--namespace', NERDCTL_NS, 'images', 'pull', p.ref], { timeoutMs: 900000 });
+  const r = await spawnLogged(ctx.job.id, CTR_BIN, ['--address', CTR_ADDR, '--namespace', NERDCTL_NS, 'images', 'pull', p.ref], { timeoutMs: 900000 });
   if (r.code !== 0) {
     if (r.timedOut) throw new Error(`Could not pull ${p.ref}: pull timed out after 15 minutes.`);
     throw new Error(`Could not pull ${p.ref}: ctr pull failed (see the log above). Private images are not supported yet.`);
@@ -2236,7 +2392,10 @@ async function fetchHub(ctx) {
   const cmd = cfg && Array.isArray(cfg.Cmd) ? cfg.Cmd : [];
   const entry = cfg && Array.isArray(cfg.Entrypoint) ? cfg.Entrypoint : [];
   if (!cmd.length && !entry.length) throw new Error(`Docker Hub has the image, but it has no default command — nothing to run.`);
-  if (!p.runCommand && cmd.length) p.runCommand = cmd.join(' ');
+  if (!p.runCommand && cmd.length) p.runCommand = joinShellCmd(cmd);
+  // Entrypoint-only image: genInstallYaml needs the entrypoint or it
+  // fails fast (no more silent `true` fallback) — record it here.
+  if (!p.entrypoint && entry.length) p.entrypoint = joinShellCmd(entry);
   if (p.kind === 'gui') {
     // The desktop launch passes ONE argv element as the program, so a
     // Hub GUI app needs a single-word default program (design §3d).
@@ -2270,7 +2429,13 @@ async function installGenerate(ctx) {
     note += ' + Dockerfile';
   }
   if (p.kind === 'gui' && p.method !== 'hub') {
-    const startSh = `#!/bin/sh\n# Installed app ${p.appId} — plain exec, DISPLAY comes from the launcher.\nexec ${p.startCommand || p.runCommand}\n`;
+    // ONE standard desktop session for every GUI app (unified contract):
+    // DISPLAY + the X11 socket come from the launcher (desktop-app-run);
+    // a D-Bus session bus is part of a normal desktop session, so start
+    // one here (dbus is in the standard GUI runtime set) and export its
+    // address, then exec the package's own entry point. No per-app flags.
+    // If dbus-daemon is absent the app still runs, just without a bus.
+    const startSh = `#!/bin/sh\n# Installed GUI app ${p.appId} — standard desktop session (DISPLAY +\n# X11 socket from the launcher; D-Bus session bus started here).\nif command -v dbus-daemon >/dev/null 2>&1; then\n  _addr=$(dbus-daemon --session --fork --print-address 2>/dev/null)\n  if [ -n "$_addr" ]; then DBUS_SESSION_BUS_ADDRESS="$_addr"; export DBUS_SESSION_BUS_ADDRESS; fi\n  unset _addr\nfi\nexec ${p.startCommand || p.runCommand}\n`;
     await fsp.writeFile(path.join(dir, 'start.sh'), startSh, 'utf8');
     await fsp.chmod(path.join(dir, 'start.sh'), 0o755).catch(() => {});
     note += ' + start.sh';
@@ -2287,6 +2452,98 @@ async function installBuild(ctx) {
   }
   await appendJobLog(ctx.job.id, `build: ${p.image} built\n`);
 }
+// ---- .deb-to-container runtime install (generic app-runner) ----
+// No per-app Dockerfile: apt installs the app at RUNTIME inside a
+// container from the generic app-runner image, the launcher detects the
+// entry point from the installed .desktop file, and the container is
+// committed to a per-app image. The window is verified on the SAME
+// container that installed the app (it is already running it).
+async function installRuntime(ctx) {
+  const p = ctx.job.params;
+  const container = `${p.appId}-install`;
+  await nerdctl(['rm', '-f', container], { timeout: 30000 }).catch(() => {});
+  // Window list FIRST (before the app starts), exec where it works
+  // (laptop), probe where exec is broken (VM). If NEITHER works the
+  // window cannot be proven and the install FAILS.
+  let before = null, winMethod = null;
+  try { before = new Set((await xpraInfoWindows()).map((w) => String(w.wid))); winMethod = 'exec'; }
+  catch {
+    try { before = new Set((await xpraWindowsViaProbe()).map((w) => String(w.wid))); winMethod = 'probe'; }
+    catch (e) { throw new Error(`${p.appId} installed but the Xpra window list is unavailable (${e.message}) — the window cannot be proven, so the install cannot be verified.`); }
+  }
+  // Start the generic container; the launcher installs + runs the app.
+  // NO proxy -e flags: apt reaches the repos via the cell's direct /
+  // transparent egress (proven APT-OK with no proxy env, 2026-12-27).
+  // Passing the dashboard's stale startup credential caused the 407.
+  const args = ['run', '-d', '--name', container, '--network', 'host', '-v', 'polymath-xpra-sockets:/tmp/.X11-unix', '-e', 'DISPLAY=:100', '--memory', `${p.memoryMb || 512}m`];
+  if (p.shmMb) args.push('--shm-size', `${p.shmMb}m`);
+  if (p.method === 'deb') {
+    const staging = path.dirname(ctx.runtimeDeb);
+    args.push('-v', `${staging}:/mnt`);
+    args.push(APP_RUNNER_IMAGE, 'polymath-app-run', 'install-deb', `/mnt/${ctx.runtimeDebName}`);
+  } else {
+    args.push(APP_RUNNER_IMAGE, 'polymath-app-run', 'install-apt', ctx.runtimeSpec);
+  }
+  const r = await nerdctl(args, { timeout: 600000 });
+  if (!r.ok) throw new Error(r.timedOut ? 'The engine did not start the runtime-install container in time (10 min). The engine is busy; try again.' : `The runtime-install container would not start: ${(r.stderr || '').trim().split('\n').slice(-3).join(' ')}`);
+  ctx.installContainer = container;
+  // Wait for the launcher to print ENTRYPOINT= (after apt installs).
+  // Poll the container log; if the container exits, report the REAL
+  // apt output (never a generic fallback).
+  const deadline = Date.now() + 600000;
+  let entrypoint = null, logText = '';
+  while (Date.now() < deadline) {
+    const lr = await nerdctl(['logs', container], { timeout: 30000 }).catch(() => null);
+    logText = (lr && lr.stdout) || '';
+    const m = logText.match(/^ENTRYPOINT=(.+)$/m);
+    if (m) { entrypoint = m[1].trim(); break; }
+    const running = await nerdctl(['ps', '--format', '{{.Names}}'], { timeout: 30000 }).catch(() => null);
+    const names = (running && running.stdout || '').split('\n').map((x) => x.trim());
+    if (!names.includes(container)) {
+      await appendJobLog(ctx.job.id, logText);
+      throw new Error(`Runtime install failed — apt error: ${aptErrorLines(logText)}`);
+    }
+    await sleep(5000);
+  }
+  if (!entrypoint) {
+    const lr = await nerdctl(['logs', container], { timeout: 30000 }).catch(() => null);
+    await appendJobLog(ctx.job.id, (lr && lr.stdout) || logText);
+    throw new Error(`Runtime install timed out after 10 minutes — the launcher never reported an entry point. Last apt output: ${aptErrorLines((lr && lr.stdout) || logText)}`);
+  }
+  ctx.entrypoint = entrypoint;
+  await appendJobLog(ctx.job.id, `runtime-install: entry point (from .desktop, at runtime) ${entrypoint}\n`);
+  // The app is now running in the install container — prove the window.
+  const seen = winMethod === 'probe'
+    ? await waitNewXpraWindowViaProbe(before, 120000)
+    : await waitNewXpraWindow(before, 60000);
+  if (!seen) throw new Error(`${p.appId} installed but no window appeared on the Xpra screen in ${winMethod === 'probe' ? 120 : 60} s. The container is stopped — see the full log.`);
+  await appendJobLog(ctx.job.id, `runtime-install: window appeared on the Xpra screen (${winMethod})\n`);
+  // The window must belong to a RUNNING app: if the install container
+  // already exited (e.g. the entry point was a shell variable
+  // assignment, so sh exited 0 at once — vlc, 2026-12-27), the window
+  // was transient / not the app's, and the install must FAIL.
+  const stillRunning = await nerdctl(['ps', '--format', '{{.Names}}'], { timeout: 30000 }).catch(() => null);
+  const runningNames = (stillRunning && stillRunning.stdout || '').split('\n').map((x) => x.trim());
+  if (!runningNames.includes(container)) {
+    const lr2 = await nerdctl(['logs', container], { timeout: 30000 }).catch(() => null);
+    throw new Error(`${p.appId} installed but the app container exited right after the window appeared (entry point ${entrypoint} did not keep the app running). Container log tail: ${((lr2 && lr2.stdout) || '').split('\n').filter(Boolean).slice(-3).join(' | ').slice(0, 300)}`);
+  }
+}
+
+async function installCommit(ctx) {
+  const p = ctx.job.params;
+  const container = ctx.installContainer || `${p.appId}-install`;
+  // Stop BEFORE commit: nerdctl commit pauses a running container, and
+  // pause fails in this VM sandbox ("cannot pause the container without
+  // a cgroup" — vlc, 2026-12-27). A stopped container commits from its
+  // filesystem with no pause needed. The app already proved its window.
+  await nerdctl(['stop', container], { timeout: 60000 }).catch(() => {});
+  const r = await nerdctl(['commit', container, p.image], { timeout: 600000 });
+  if (!r.ok) throw new Error(`Could not commit the installed container to ${p.image}: ${(r.stderr || '').trim().split('\n').slice(-3).join(' ')}`);
+  await appendJobLog(ctx.job.id, `commit: ${p.image} created from the installed container (launches are instant from here)\n`);
+  await nerdctl(['rm', '-f', container], { timeout: 30000 }).catch(() => {});
+}
+
 async function installVerify(ctx) {
   const p = ctx.job.params;
   if (p.kind === 'server') return verifyServer(ctx);
@@ -2295,6 +2552,21 @@ async function installVerify(ctx) {
 }
 async function installRegister(ctx) {
   const p = ctx.job.params;
+  // .deb-to-container runtime install: the entry point was detected at
+  // runtime by the launcher (ctx.entrypoint). The container command is
+  // the launcher in run mode (standard GUI session + drop to polymath);
+  // the record keeps the bare entry point for display.
+  if (ctx.entrypoint) {
+    p.runCommand = ctx.entrypoint;
+    p.program = `polymath-app-run run ${ctx.entrypoint}`;
+    const dir = hostPath(appFolder(p.appId));
+    await fsp.mkdir(dir, { recursive: true });
+    const yamlRun = p.runCommand;
+    p.runCommand = p.program;
+    await fsp.writeFile(path.join(dir, 'polymath.yaml'), genInstallYaml(p), 'utf8');
+    p.runCommand = yamlRun;
+    await appendJobLog(ctx.job.id, `wrote apps/${p.appId}/polymath.yaml (run: ${p.program})\n`);
+  }
   const rec = {
     id: p.appId, method: p.method, source: p.source, source_detail: p.sourceDetail || null,
     kind: p.kind, image: p.image, version: p.version, digest: p.digest || null,
@@ -2332,6 +2604,8 @@ const INSTALL_STEP_FNS = {
   generate: installGenerate,
   build: installBuild,
   verify: installVerify,
+  'runtime-install': installRuntime,
+  commit: installCommit,
   register: installRegister,
 };
 
@@ -2412,6 +2686,13 @@ async function installCleanupOnFailure(ctx, message) {
   const p = ctx.job.params;
   const jobId = ctx.job.id;
   await appendJobLog(jobId, `cleaning up failed install of ${p.appId} (partial image + generated folder)\n`);
+  // Runtime install leaves a running container behind on failure — stop
+  // + remove it so it does not hold the name or the Xpra window.
+  if (ctx.installContainer) {
+    await nerdctl(['stop', ctx.installContainer], { timeout: 30000 }).catch(() => {});
+    await nerdctl(['rm', '-f', ctx.installContainer], { timeout: 30000 }).catch(() => {});
+    await appendJobLog(jobId, `removed install container ${ctx.installContainer}\n`);
+  }
   if (p.image && p.image.startsWith('polymath/apps/')) {
     const r = await nerdctl(['rmi', p.image], { timeout: 60000 });
     await appendJobLog(jobId, r.ok ? `removed partial image ${p.image}\n` : `note: image remove said: ${(r.stderr || '').trim().slice(0, 200)}\n`);
@@ -2576,9 +2857,17 @@ async function reinstallParams(rec) {
       debFile: src.stagingFile, debSource: rec.deb_source, package: src.package, pkgVersion: src.version, binary: src.package,
       source: src.package, sourceDetail: `${src.package} ${src.version} (${src.filename})`,
       image: `polymath/apps/${rec.id}:${version}`, version, timeout_s: INSTALL_TIMEOUT_S, dockerTemplate: 'deb',
-      runCommand: isChrome ? 'google-chrome-stable --no-sandbox --disable-gpu --user-data-dir=/home/polymath/.config/google-chrome' : src.package,
+      // Entry point is resolved in fetch (debDesktopExec). No invented flags.
+      runCommand: src.package,
     };
-    if (isChrome) { params.memoryMb = 2048; params.shmMb = 512; params.dataVolume = dataVolumeName(rec.id); params.readonlyRootfs = false; }
+    // Chrome resources (memory + shm + writable rootfs) — NO named data
+    // volume: a named volume mounted at /home/polymath for a USER
+    // polymath container makes containerd chown the volume, and this
+    // sandbox blocks chown (EPERM, even as root) — the Desktop launch
+    // then fails to start. Chrome launches like every other GUI app
+    // without it; profile persistence is a follow-up for when chown
+    // works (e.g. the laptop). Verified 2026-12-27.
+    if (isChrome) { params.memoryMb = 2048; params.shmMb = 512; params.readonlyRootfs = false; }
     if (rec.kind === 'gui') { params.program = `/usr/local/bin/start-${rec.id}.sh`; params.startCommand = params.runCommand; if (!params.memoryMb) params.memoryMb = 512; params.readonlyRootfs = false; }
     return params;
   }
@@ -4056,7 +4345,7 @@ async function handle(req, res) {
         params.memoryMb = 512;
         params.readonlyRootfs = false;
       }
-      const job = await enqueueJob('app-install', `install ${appId} from apt (${pkg} ${version})`, params, { steps: INSTALL_STEPS });
+      const job = await enqueueJob('app-install', `install ${appId} from apt (${pkg} ${version})`, params, { steps: kind === 'gui' ? RUNTIME_INSTALL_STEPS : INSTALL_STEPS });
       await logAction({ kind: 'install.apt', app: appId, package: pkg, version, job_id: job.id });
       return json(res, 200, { ok: true, job });
     }
@@ -4096,16 +4385,18 @@ async function handle(req, res) {
         package: src.package, pkgVersion: src.version, binary: src.package,
         source: src.package, sourceDetail: `${src.package} ${src.version} (${src.filename})`,
         image: `polymath/apps/${appId}:1`, version: 1, timeout_s: INSTALL_TIMEOUT_S, dockerTemplate: 'deb',
-        runCommand: isChrome ? 'google-chrome-stable --no-sandbox --disable-gpu --user-data-dir=/home/polymath/.config/google-chrome' : src.package,
+        // Entry point is resolved in fetch (debDesktopExec: the package's
+        // own .desktop Exec, else the binary). No invented flags here.
+        runCommand: src.package,
       };
-      if (isChrome) { params.memoryMb = 2048; params.shmMb = 512; params.dataVolume = dataVolumeName(appId); params.readonlyRootfs = false; }
+      if (isChrome) { params.memoryMb = 2048; params.shmMb = 512; params.readonlyRootfs = false; } // no dataVolume — see fetchDeb (chown blocked in sandbox)
       if (kind === 'gui') {
         params.program = `/usr/local/bin/start-${appId}.sh`;
         params.startCommand = params.runCommand;
         if (!params.memoryMb) params.memoryMb = 512;
         params.readonlyRootfs = false;
       }
-      const job = await enqueueJob('app-install', `install ${appId} from .deb (${src.package} ${src.version})`, params, { steps: INSTALL_STEPS });
+      const job = await enqueueJob('app-install', `install ${appId} from .deb (${src.package} ${src.version})`, params, { steps: kind === 'gui' ? RUNTIME_INSTALL_STEPS : INSTALL_STEPS });
       await logAction({ kind: 'install.deb', app: appId, package: src.package, version: src.version, job_id: job.id });
       return json(res, 200, { ok: true, job });
     }

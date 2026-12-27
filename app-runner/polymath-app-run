@@ -1,0 +1,113 @@
+#!/bin/sh
+# polymath-app-run — the ONE generic app launcher for .deb/apt apps.
+# Runs inside the generic app-runner image (polymath/runtime:app-runner:1).
+# No per-app Dockerfile: the app is installed at RUNTIME by apt, then the
+# container is committed to a per-app image (nerdctl commit).
+#
+# Modes:
+#   install-deb <deb-path>   apt-get install the .deb, detect entry point,
+#                            start the app (so the Xpra window appears).
+#   install-apt <package>    apt-get install the apt package, detect entry
+#                            point, start the app.
+#   run <command...>         start the standard GUI session (D-Bus bus) and
+#                            exec the command as user polymath.
+# The entry point is detected from the installed package's .desktop Exec
+# line (the package's own declared entry point), never invented.
+# On success the install modes print: ENTRYPOINT=<exec>
+# (the server reads this from the container log).
+set -e
+MODE="$1"; shift || true
+
+# --- entry point detection: the installed package's .desktop Exec line ---
+detect_entrypoint() {
+  # Strip any =version pin: dpkg -L needs the bare package name, and
+  # echoing a versioned spec as the entry point makes sh treat it as a
+  # variable assignment (vlc=3.0.24-0+deb12u1 sets a var, runs nothing).
+  _pkg="$(echo "$1" | cut -d= -f1)"
+  _desktop=""
+  # The package's MAIN .desktop file: prefer /usr/share/applications/
+  # (the app launcher) whose name matches the package (vlc.desktop).
+  # dpkg -L lists every .desktop the package ships, including context
+  # actions (vlc-openbd.desktop: Exec=... bluray://) — taking the first
+  # one blindly picked the Bluray action instead of the app (vlc,
+  # 2026-12-27).
+  _all_desktops="$(dpkg -L "$_pkg" 2>/dev/null | grep '\.desktop$' || true)"
+  for _f in $_all_desktops; do
+    case "$_f" in /usr/share/applications/"$_pkg".desktop) _desktop="$_f"; break;; esac
+  done
+  if [ -z "$_desktop" ]; then
+    for _f in $_all_desktops; do
+      case "$_f" in /usr/share/applications/*) _desktop="$_f"; break;; esac
+    done
+  fi
+  if [ -z "$_desktop" ]; then
+    for _f in $_all_desktops; do _desktop="$_f"; break; done
+  fi
+  if [ -z "$_desktop" ]; then
+    # Fall back to the first .desktop whose Exec names this package.
+    for _f in /usr/share/applications/*.desktop; do
+      [ -f "$_f" ] || continue
+      if grep -q "^Exec=.*$_pkg" "$_f" 2>/dev/null; then _desktop="$_f"; break; fi
+    done
+  fi
+  if [ -n "$_desktop" ]; then
+    _exec=$(grep '^Exec=' "$_desktop" | head -1 | sed 's/^Exec=//')
+    # Strip % field codes (%U, %F, %f, %u, %i, %c, %k) and trim.
+    _exec=$(echo "$_exec" | sed 's/%[A-Za-z]//g' | sed 's/  */ /g; s/^ //; s/ $//')
+    [ -n "$_exec" ] && { echo "$_exec"; return 0; }
+  fi
+  # No .desktop: the package binary itself is the entry point.
+  echo "$_pkg"
+}
+
+# --- standard GUI session: D-Bus session bus, then exec as polymath ---
+run_as_polymath() {
+  # Ensure the polymath user exists (the generic image creates it; the
+  # installed app might be the first thing needing it).
+  if ! id polymath >/dev/null 2>&1; then
+    useradd -m -s /bin/bash polymath 2>/dev/null || true
+    mkdir -p /home/polymath && chown -R polymath:polymath /home/polymath 2>/dev/null || true
+  fi
+  export HOME=/home/polymath
+  # D-Bus session bus (started as polymath so the app can use it).
+  if command -v dbus-daemon >/dev/null 2>&1; then
+    _addr=$(runuser -u polymath -- dbus-daemon --session --fork --print-address 2>/dev/null || true)
+    if [ -n "$_addr" ]; then export DBUS_SESSION_BUS_ADDRESS="$_addr"; fi
+    unset _addr
+  fi
+  # Exec the app as polymath (never as root — Chrome refuses root).
+  exec runuser -u polymath -- sh -c "$*"
+}
+
+case "$MODE" in
+  install-deb)
+    DEB="$1"
+    PKG=$(dpkg-deb -f "$DEB" Package 2>/dev/null || basename "$DEB" | cut -d_ -f1)
+    echo "polymath-app-run: installing .deb $DEB (package $PKG)"
+    # Diagnostic: what proxy does this container actually have? (The
+    # password is never printed — only whether '@' is present.)
+    echo "proxy-check: http_proxy=$(case "$http_proxy" in *@*) echo creds;; *) echo no-creds;; esac) HTTP_PROXY=$(case "$HTTP_PROXY" in *@*) echo creds;; *) echo no-creds;; esac)"
+    apt-get update -qq
+    apt-get install -y --no-install-recommends "$DEB"
+    ENTRY=$(detect_entrypoint "$PKG")
+    echo "ENTRYPOINT=$ENTRY"
+    run_as_polymath "$ENTRY"
+    ;;
+  install-apt)
+    PKG="$1"
+    echo "polymath-app-run: installing apt package $PKG"
+    echo "proxy-check: http_proxy=$(case "$http_proxy" in *@*) echo creds;; *) echo no-creds;; esac) HTTP_PROXY=$(case "$HTTP_PROXY" in *@*) echo creds;; *) echo no-creds;; esac)"
+    apt-get update -qq
+    apt-get install -y --no-install-recommends "$PKG"
+    ENTRY=$(detect_entrypoint "$PKG")
+    echo "ENTRYPOINT=$ENTRY"
+    run_as_polymath "$ENTRY"
+    ;;
+  run)
+    run_as_polymath "$*"
+    ;;
+  *)
+    echo "usage: polymath-app-run {install-deb <deb>|install-apt <pkg>|run <cmd...>}" >&2
+    exit 2
+    ;;
+esac

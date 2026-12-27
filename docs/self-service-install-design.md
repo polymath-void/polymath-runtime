@@ -61,6 +61,95 @@ exists to make that sentence true.
   "I could not tell what this is" and stops — it does not install the
   wrong thing confidently (§3a.3).
 
+## 0.2a Unified install/run contract (Shuvo's correction, 2026-12-27)
+
+Fixing each app's error separately does not scale — there are millions of
+apps. So the install flow has ONE contract, the same for every app, and
+per-app patches are out. Three mechanisms, each exactly one:
+
+- **INSTALL — one standard procedure: plain apt.** Every packaged app
+  installs the same way: `apt install` the local .debs (a .deb file and
+  its downloaded Depends closure, or an apt package's closure). apt
+  resolves dependencies itself, in dependency order. Never bare
+  `dpkg -i` for resolution — it does not resolve deps, so ordering
+  breaks (Chrome: `systemd` pre-depends on `libssl3` unpacked-but-
+  unconfigured) and the `|| true` + `apt-get install -f` safety net only
+  hid the failure. One procedure fixes Chrome AND every future .deb.
+  (Plumbing that stays: the fetch probe downloads the closure on the
+  host, and `probeStream` passes `nerdctlEnv` so nerdctl talks to the
+  right containerd — that is the procedure working the same everywhere,
+  not a per-app patch.)
+
+- **RUN — the package's own declared entry point, never invented.**
+  For a .deb/apt app: the package's .desktop file Exec line (field
+  codes stripped), else the binary name. For a GitHub Dockerfile app:
+  the Dockerfile's ENTRYPOINT/CMD, else the base image's default
+  command (read from the image config). For a Node repo: `npm start` /
+  the `bin` entry; for Rust: the built binary. Never generate
+  `run.command: "true"`. If no entry point can be found, fail fast
+  with a clear message ("I could not tell how this app runs") instead
+  of installing a dead app. (A server daemon's foreground mode, e.g.
+  nginx's `nginx -g 'daemon off;'`, is the daemon's own declared way
+  to run in the foreground — it is not an invented command.)
+
+- **GUI — one standard desktop session for ALL GUI apps.** DISPLAY=:100,
+  the Xpra X11 socket, and a D-Bus session bus — the same setup for
+  VLC, Chrome, Firefox, any Qt/GTK app. The session bus is started by
+  the one shared `start.sh` template (dbus is in the standard GUI
+  runtime set alongside libxcursor1, downloaded for every GUI install).
+  No per-app GUI flag, no per-app run-command tweak, no per-app
+  library. A GUI install is verified by proving a real window exists
+  on the Xpra screen, never by container-Up alone.
+
+Why per-app fixes are out: each one fixes one app and leaves the next
+million broken the same way. The contract above is the only thing that
+scales — a new app works because it follows the same procedure, the
+same entry-point rule, and the same session, not because someone
+patched its error.
+
+## 0.2b .deb-to-container (generic runtime install) (Shuvo's correction, 2026-12-27 ~06:23)
+
+For thousands of .deb apps we must NOT build a separate image per app
+via Dockerfile. One generic mechanism for every .deb:
+
+- **ONE generic app-runner image** (`polymath/runtime:app-runner-1`,
+  `app-runner/`): base-bookworm + apt + the standard GUI runtime set
+  (dbus, libxcursor1) + a small launcher script
+  (`/usr/local/bin/polymath-app-run`). No per-app Dockerfile, no
+  buildkit, no per-app build step.
+- **Install flow for a .deb:** download the official .deb → store it on
+  the host per-app dir → create a container from the GENERIC image with
+  the .deb dir mounted in → at container start the launcher runs
+  `apt-get install -y /path/to/package.deb` — apt resolves dependencies
+  from the Debian repos exactly like normal Linux. Then the launcher
+  detects the entry point from the installed .desktop file (Exec line,
+  same detection as before, just at runtime) and runs it.
+- **After the first successful install + run, COMMIT the container** to
+  a per-app image (`nerdctl commit`) so subsequent launches are instant
+  (no reinstall). The image is created automatically at runtime, NOT by
+  a Dockerfile build. This is the one-time cost; launches after are
+  instant.
+- **For apt apps (vlc):** same path — `apt-get install -y vlc` at
+  runtime in the generic container, then commit.
+- **For GitHub repo apps (docker-nginx-hello-world): KEEP the Dockerfile
+  build** — the repo HAS its own Dockerfile (the provider's image
+  definition). Only .deb/apt apps use the runtime-install path.
+- **Proxy:** the runtime install needs apt to reach the repos. The
+  container gets NO proxy `-e` flags — apt reaches the repos via the
+  cell's direct / transparent egress (proven APT-OK with no proxy env,
+  2026-12-27). Passing the dashboard's stale startup credential caused
+  the 407. The launcher prints a masked proxy-check line to the job log
+  so the actual proxy env is visible. When apt fails, the real apt
+  output is reported, never a generic fallback.
+- **Launch:** the committed image already contains the app + the
+  launcher. A launch runs `polymath-app-run run <entry-point>` — the
+  launcher starts the standard GUI session (D-Bus bus) and execs the
+  entry point as user polymath (never root — Chrome refuses root).
+- This replaces the per-app Dockerfile build for .deb/apt apps. The
+  unified install/run contract (§0.2a) still holds: one standard apt
+  procedure, the package's own declared entry point, one standard GUI
+  session.
+
 ## 0.3 What was verified on disk before writing this (not assumed)
 
 - `dashboard/server.mjs` is 2,012 lines. Job queue: single serial worker
