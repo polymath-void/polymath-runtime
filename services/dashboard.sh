@@ -22,6 +22,7 @@
 # the persistent one. dashboard/start-dashboard.sh was updated accordingly.
 set -u
 PROJECT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+NERDCTL="$PROJECT/resources/runtime/bin/nerdctl"
 export NERDCTL_TOML="$PROJECT/engine/adapters/sandbox-vm/nerdctl.toml"
 export PATH="$PROJECT/resources/runtime/bin:$PATH"
 
