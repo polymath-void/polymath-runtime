@@ -208,7 +208,18 @@ export async function runWorker() {
   const isPrun = spec.bin === 'prun';
   const isHost = spec.bin === 'host';
   const bin = isHost ? spec.argv[0] : isPrun ? PRUN_BIN : NERDCTL_BIN;
-  const binArgs = isHost ? spec.argv.slice(1) : isPrun ? spec.argv : ['--namespace', NERDCTL_NS, ...spec.argv];
+  // Laptop rootless containerd: nerdctl defaults the cgroup parent to
+  // "moby" (/sys/fs/cgroup/moby), which rootless containerd cannot create
+  // — container runs (e.g. run-probe jobs) fail "create /sys/fs/cgroup/moby:
+  // Permission denied". Inject the app.slice parent from CGROUP_PARENT
+  // (set by start-dashboard-laptop.sh), same as nerdctl() in nerdctl.mjs.
+  // CGROUP_PARENT is unset on the VM, so behaviour there is unchanged.
+  let nerdctlArgs = ['--namespace', NERDCTL_NS, ...spec.argv];
+  const cgroupParent = process.env.CGROUP_PARENT;
+  if (!isHost && !isPrun && cgroupParent && spec.argv[0] === 'run' && !spec.argv.includes('--cgroup-parent')) {
+    nerdctlArgs = ['--namespace', NERDCTL_NS, 'run', '--cgroup-parent', cgroupParent, ...spec.argv.slice(1)];
+  }
+  const binArgs = isHost ? spec.argv.slice(1) : isPrun ? spec.argv : nerdctlArgs;
   const binEnv = isHost ? { ...process.env } : isPrun ? { ...process.env } : nerdctlEnv;
   const binLabel = isHost ? spec.argv[0] : isPrun ? 'prun' : 'nerdctl';
   await appendJobLog(next.id, `$ ${isHost ? spec.argv.join(' ') : (isPrun ? 'prun ' : `nerdctl --namespace ${NERDCTL_NS} `) + spec.argv.join(' ')}\n`);

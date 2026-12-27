@@ -145,6 +145,14 @@ export async function assertBaseImageBuilt(image) {
 // option), with the proxy env passed through so apt can fetch.
 export function probeArgv(script, args, mounts) {
   const a = ['run', '--rm', '--network', 'host'];
+  // Laptop rootless containerd: nerdctl defaults the cgroup parent to
+  // "moby" (/sys/fs/cgroup/moby), which rootless containerd cannot create
+  // — probe containers fail "create /sys/fs/cgroup/moby: Permission
+  // denied". Inject the app.slice parent from CGROUP_PARENT (set by
+  // start-dashboard-laptop.sh), same as nerdctl() in nerdctl.mjs.
+  // CGROUP_PARENT is unset on the VM, so behaviour there is unchanged.
+  const parent = process.env.CGROUP_PARENT;
+  if (parent) a.push('--cgroup-parent', parent);
   // NO proxy -e flags here (2026-12-27): the cell auto-injects a FRESH
   // egress-proxy credential into every container at creation, and an
   // explicit -e overrides it with the dashboard's own credential — which
