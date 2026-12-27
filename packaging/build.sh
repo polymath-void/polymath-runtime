@@ -16,7 +16,12 @@ LIB="/usr/lib/polymath-runtime"
 
 # --- 0. Rebuild prun from the merged 0.1.1 source (offline, vendored). ---
 export PATH="$HOME/.cargo/bin:$PATH"
-cargo build --release --offline --locked --manifest-path "$ROOT/prun/Cargo.toml"
+# Run cargo FROM prun/: rustup only applies prun/rust-toolchain.toml
+# (channel 1.99.1) when the working directory is inside prun/. A
+# --manifest-path build run from elsewhere silently uses the default
+# toolchain instead of the pin. (2026-12-27 .deb follow-up: the old
+# --manifest-path form ran from the caller's cwd.)
+(cd "$ROOT/prun" && cargo build --release --offline --locked)
 PRUN_BIN="$ROOT/prun/target/release/prun"
 PRUN_VER="$("$PRUN_BIN" --version)"
 [ "$PRUN_VER" = "prun 0.1.1" ] || { echo "ERROR: built prun reports '$PRUN_VER', want 'prun 0.1.1'" >&2; exit 1; }

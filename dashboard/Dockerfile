@@ -15,6 +15,7 @@ FROM polymath/runtime:node-22.24.0
 USER root
 WORKDIR /app
 COPY server.mjs /app/server.mjs
+COPY lib/ /app/lib/
 COPY desktop-catalog.json /app/desktop-catalog.json
 COPY install-catalog.json /app/install-catalog.json
 COPY apt-known.json /app/apt-known.json
@@ -22,7 +23,10 @@ COPY public/ /app/public/
 # git + curl (self-service install needs both INSIDE the image: git for
 # the GitHub clone, curl for the .deb URL download — both run as plain
 # execFile calls from server.mjs, so they must be in the image, not on
-# the host). Installed from a host-downloaded .deb closure (dpkg -i, no
+# the host). jq + neofetch are part of the SAME closure: the O-L3
+# host-command tiles run them inside the container (the laptop image
+# already had them; this backports them to the VM image — 2026-12-27
+# .deb follow-up). Installed from a host-downloaded .deb closure (dpkg -i, no
 # network in the build): apt inside a BuildKit build cannot be trusted
 # on the VM (egress proxy 407 — the credential goes stale per-process),
 # so the .debs are downloaded by a bookworm probe container and COPY'd

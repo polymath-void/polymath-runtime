@@ -8,8 +8,10 @@
 # volume lives under the relocated data root
 # $PROJECT/state/nerdctl/1935db59/volumes/ and survives a recreate — the
 # live X100 socket file inside it is recreated by Xpra at start, it is
-# not copied state). Entrypoint is in-image (/usr/local/bin/start-xpra.sh):
-# Xpra display :100, 1600x1000, --bind-tcp=127.0.0.1:10000 --html=on.
+# not copied state). MIT-SHM fix (2026-12-27, laptop parity): --ipc
+# shareable so GUI app containers can share the X server's SHM segment,
+# and --tmpfs /tmp so a stale /tmp/.X100-lock can never survive a
+# restart (start-xpra.sh also rm -f's the lock for the next rebuild).
 # Idempotent: removes any old container of the same name first.
 set -u
 PROJECT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,6 +25,8 @@ export PATH="$PROJECT/resources/runtime/bin:$PATH"
   --network host \
   --user root \
   --restart unless-stopped \
+  --ipc shareable \
+  --tmpfs /tmp \
   -v polymath-xpra-sockets:/tmp/.X11-unix \
   docker.io/polymath/runtime:xpra-1
 

@@ -1,0 +1,17 @@
+{
+  "id": "vlc",
+  "method": "apt",
+  "source": "vlc",
+  "source_detail": "vlc 3.0.24-0+deb12u1 (bookworm)",
+  "kind": "gui",
+  "image": "polymath/apps/vlc:1",
+  "version": 1,
+  "digest": null,
+  "installed_at": "2026-12-27T06:50:21.176Z",
+  "job_id": "my5hg4rebr14ts",
+  "status": "installed",
+  "data_volume": null,
+  "port": null,
+  "shm_mb": null,
+  "run_command": "/usr/bin/vlc --started-from-file"
+}

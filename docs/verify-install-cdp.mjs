@@ -2,11 +2,13 @@
 // Rebuilt 2026-12-27 after /tmp was wiped (original lost). Uses the Playwright
 // Chrome binary + raw WebSocket CDP (same pattern as tools/headless-chrome/cdp-shot.mjs).
 // Usage: node verify-install-cdp.mjs a|b|c|verify <appId>|start <appId>|launch <appId>
-// Target: http://localhost:8896/ (VM test dashboard). Screenshots -> docs/gui-screenshots/.
+// Target: http://localhost:8896/ (VM test dashboard) by default — override
+// with VERIFY_BASE, e.g. VERIFY_BASE=http://localhost:8898 node verify-install-cdp.mjs c.
+// Screenshots -> docs/gui-screenshots/.
 import { writeFileSync, existsSync, mkdirSync } from 'fs';
 import { spawn } from 'child_process';
 
-const BASE = 'http://localhost:8896';
+const BASE = process.env.VERIFY_BASE || 'http://localhost:8896';
 const SHOTS = '/home/hatch/workspace/projects/polymath-docker/docs/gui-screenshots';
 const CHROME = '/home/hatch/workspace/tools/headless-chrome/chrome-linux64/chrome';
 mkdirSync(SHOTS, { recursive: true });
@@ -61,18 +63,102 @@ const shot = async (name) => {
   console.log('SHOT ' + p);
   return p;
 };
-const clickSel = async (sel, tries = 3) => {
-  for (let i = 1; i <= tries; i++) {
-    const info = await evalJs(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return null; const r = el.getBoundingClientRect(); const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return { tag: el.tagName, cls: el.className && el.className.toString().slice(0, 40), top: top ? (top.tagName + '.' + (top.className && top.className.toString().slice(0, 30))) : 'none', disabled: !!el.disabled, hidden: el.offsetParent === null && el.tagName !== 'BODY' }; })()`);
-    if (!info) { await sleep(1500); continue; }
-    if (info.disabled) return { disabled: true, ...info };
-    await evalJs(`document.querySelector(${JSON.stringify(sel)}).click()`);
-    console.log(`clicked ${sel} (top=${info.top})`);
-    return info;
+// Real-pointer click: scrolls the target into view, waits until it is
+// visible + enabled + actually on top at its centre point (not covered
+// by the sticky header or anything else), then dispatches a real mouse
+// press/release at that point. The old version did a synthetic
+// el.click(): for a hidden button (its form never opened)
+// getBoundingClientRect() is 0x0 at (0,0), elementFromPoint(0,0) is the
+// HEADER — and the synthetic click still "succeeded" on an element no
+// user could ever tap, so the install silently never started (the
+// verify-install-*-nojob runs: no job created, form closed in the
+// screenshot). This version fails loudly instead of phantom-clicking,
+// and retries while the page is still smooth-scrolling after a toggle.
+const clickSel = async (sel) => {
+  const deadline = Date.now() + 30000;
+  let lastInfo = null;
+  const measure = () => evalJs(`(() => {
+    const el = document.querySelector(${JSON.stringify(sel)});
+    if (!el) return { found: false };
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    const visible = r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none';
+    const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+    const top = visible ? document.elementFromPoint(cx, cy) : null;
+    return { found: true, visible, disabled: !!el.disabled,
+      x: cx, y: cy,
+      hit: top ? (top.tagName + '.' + (top.className && top.className.toString().slice(0, 40))) : 'none',
+      hitSelf: !!top && (top === el || el.contains(top)), tag: el.tagName };
+  })()`);
+  // A smooth scroll in flight (e.g. toggleForm's scrollIntoView after
+  // opening a form) moves the target between mousePressed and
+  // mouseReleased, so no click is delivered at all — the kind pick
+  // silently never selects, and the server later rejects the install
+  // with "kind is required". Wait until scrollX/scrollY stop changing
+  // before measuring or dispatching.
+  const settled = async () => {
+    let last = null, stable = 0;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 5000) {
+      const cur = await evalJs(`window.scrollX + ',' + window.scrollY`);
+      if (cur === last) { if (++stable >= 3) return true; }
+      else { stable = 0; last = cur; }
+      await sleep(100);
+    }
+    return false;
+  };
+  while (Date.now() < deadline) {
+    const info = await measure();
+    lastInfo = info;
+    if (!info.found) { await sleep(1000); continue; }
+    if (!info.visible) {
+      // Not on screen yet — the form holding it is probably still
+      // closed. Scroll it into view and wait; never click a hidden node.
+      await evalJs(`document.querySelector(${JSON.stringify(sel)}).scrollIntoView({ block: 'center' })`);
+      await sleep(1000);
+      continue;
+    }
+    if (info.disabled) { await sleep(1000); continue; } // wait to become enabled
+    if (!info.hitSelf) {
+      // Something (usually the sticky header, while the page is still
+      // smooth-scrolling after a toggle opened the form) covers the
+      // target — bring it to the middle of the viewport and wait for
+      // the scroll to settle, then re-check before clicking.
+      await evalJs(`document.querySelector(${JSON.stringify(sel)}).scrollIntoView({ block: 'center', behavior: 'instant' })`);
+      await sleep(800);
+      continue;
+    }
+    await settled();
+    // Re-measure after the settle — the target may have moved with the
+    // scroll. Dispatch only if it is still the top element at its centre.
+    const fresh = await measure();
+    lastInfo = fresh;
+    if (!fresh.found || !fresh.visible || fresh.disabled || !fresh.hitSelf) continue;
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: fresh.x, y: fresh.y, button: 'left', clickCount: 1 });
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: fresh.x, y: fresh.y, button: 'left', clickCount: 1 });
+    console.log(`clicked ${sel} (hit=${fresh.hit})`);
+    return fresh;
   }
-  throw new Error('not found: ' + sel);
+  throw new Error(`not clickable: ${sel} (last=${JSON.stringify(lastInfo)})`);
+};
+// Click, then verify the click took effect (checkExpr true) — retries
+// the click up to 3 times. For the kind pick: a missed click leaves no
+// .active button and the server rejects the install, so verify it.
+const clickSelChecked = async (sel, checkExpr, label) => {
+  for (let i = 1; i <= 3; i++) {
+    await clickSel(sel);
+    await sleep(400);
+    const ok = await evalJs(checkExpr).catch(() => false);
+    if (ok) { console.log(`${label} verified (attempt ${i})`); return; }
+    console.log(`${label} not set after click (attempt ${i}) — retrying`);
+  }
+  throw new Error(`${label} did not take effect after 3 clicks: ${sel}`);
 };
 const typeSel = async (sel, text) => {
+  // Fail loudly if the field is not visible (its form never opened)
+  // instead of typing into a hidden input the install then ignores.
+  const vis = await evalJs(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return 'missing'; const r = el.getBoundingClientRect(); return (r.width > 0 && r.height > 0 && el.offsetParent !== null) ? 'ok' : 'hidden'; })()`);
+  if (vis !== 'ok') throw new Error(`cannot type into ${sel}: ${vis} — the form holding it is not open`);
   await evalJs(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) throw new Error('no ' + ${JSON.stringify(sel)}); el.focus(); el.value = ${JSON.stringify(text)}; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   const v = await evalJs(`document.querySelector(${JSON.stringify(sel)})?.value`);
   console.log(`typed into ${sel} -> ${String(v).slice(0, 80)}`);
@@ -113,14 +199,27 @@ async function goAndPoll(appName, method, kind) {
   const before = await jobsSnapshot();
   const beforeIds = new Set(before.map(j => j.id));
   await clickSel(method === 'github' ? '#install-github-go' : method === 'apt' ? '#install-apt-go' : '#install-deb-go');
-  console.log('install job started OK (try 1)');
-  await sleep(4000);
-  const after = await jobsSnapshot();
-  const fresh = after.filter(j => !beforeIds.has(j.id));
-  const job = fresh[0];
+  console.log('install submitted — waiting for the job to appear');
+  // The POST stays open while the server validates the package first
+  // (the apt probe alone runs up to 10 min), so a 4 s snapshot would
+  // falsely report "no job". Wait for a fresh job, or fail fast the
+  // moment the form shows the server's rejection.
+  const errSel = { github: '#install-github-error', apt: '#install-apt-error', deb: '#install-deb-error' }[method] || '#install-hub-error';
+  const t0 = Date.now();
+  let job = null;
+  while (Date.now() - t0 < 12 * 60 * 1000) {
+    const after = await jobsSnapshot();
+    job = after.filter(j => !beforeIds.has(j.id))[0];
+    if (job) break;
+    const errText = await evalJs(`(() => { const e = document.querySelector(${JSON.stringify(errSel)}); return e && !e.hidden ? e.textContent.trim().slice(0, 300) : ''; })()`).catch(() => '');
+    if (errText) {
+      console.log('FAIL: no app-install job created — form error: ' + errText);
+      await shot(`verify-install-${mode}-nojob`); return null;
+    }
+    await sleep(5000);
+  }
   if (!job) {
-    const errText = await evalJs(`(() => { const e = document.querySelector('#install-github-error, #install-apt-error, #install-deb-error, #install-hub-error'); return e && !e.hidden ? e.textContent.trim().slice(0, 300) : ''; })()`).catch(() => '');
-    console.log('FAIL: no app-install job created' + (errText ? ' — form error: ' + errText : ''));
+    console.log('FAIL: no app-install job created (none appeared in 12 min)');
     await shot(`verify-install-${mode}-nojob`); return null;
   }
   await shot(`verify-install-${mode}-progress`);
@@ -136,6 +235,23 @@ console.log('TITLE: ' + title);
 await send('Page.navigate', { url: BASE + '/' });
 await waitFor(`document.querySelector('#mode-simple')`, 30000, 'simple button');
 await sleep(2000);
+// The dashboard persists the last mode in localStorage — a previous run
+// may have left it on Desktop (fullscreen: the header, and #mode-simple
+// with it, is hidden). Force Simple so every selector below is visible
+// before any click is attempted.
+await evalJs(`window.PM && window.PM.showMode && window.PM.showMode('simple')`);
+await sleep(1500);
+// install.js wires the toggles only at the END of loadSimple() — and
+// loadSimple awaits several APIs, so under containerd contention the
+// toggles are dead buttons for 10 s+ after load. Clicking before then
+// is the old phantom-click failure (form never opens, Install stays
+// hidden, no job). Wait for the wiring: loadCatalog() runs right after
+// wire() inside loadInstall, and it fills the Popular row or hides it —
+// either outcome proves the toggles are live.
+await waitFor(`(() => { const row = document.querySelector('#install-popular-row');
+  const block = document.querySelector('#install-popular');
+  return (row && row.children.length > 0) || (block && block.hidden); })()`, 180000, 'install wiring (popular row)');
+console.log('install wired OK');
 await clickSel('#mode-simple');
 console.log('MODE: simple clicked');
 await sleep(1500);
@@ -152,7 +268,7 @@ if (mode === 'a') {
   const kindVisible = await evalJs(`!document.querySelector('#install-github-kind-pick').hidden`);
   console.log('kind-pick visible: ' + kindVisible);
   if (kindVisible) {
-    await clickSel('[data-kind-pick="github"] [data-kind="server"]');
+    await clickSelChecked('[data-kind-pick="github"] [data-kind="server"]', `document.querySelector('[data-kind-pick="github"] [data-kind="server"]').classList.contains('active')`, 'kind server picked');
     const portShown = await evalJs(`!document.querySelector('#install-github-port-wrap').hidden`);
     console.log('port wrap visible: ' + portShown);
     if (portShown) { await typeSel('#install-github-port', '80'); console.log('port value: 80'); }
@@ -169,7 +285,7 @@ if (mode === 'a') {
   await clickSel('[data-deb-tab="path"]');
   console.log('path tab clicked');
   await typeSel('#install-deb-path', '/home/hatch/workspace/projects/polymath-docker/dashboard/state/install-staging/google-chrome-stable_current_amd64.deb');
-  await clickSel('[data-kind-pick="deb"] [data-kind="gui"]');
+  await clickSelChecked('[data-kind-pick="deb"] [data-kind="gui"]', `document.querySelector('[data-kind-pick="deb"] [data-kind="gui"]').classList.contains('active')`, 'kind gui picked');
   console.log('kind gui picked');
   await shot('verify-install-b-deb-form');
   const job = await goAndPoll('google-chrome-stable', 'deb', 'gui');
@@ -179,11 +295,15 @@ if (mode === 'a') {
 } else if (mode === 'c') {
   await clickSel('[data-install-toggle="apt"]');
   console.log('apt form open OK');
-  await typeSel('#install-apt-package', 'vlc');
-  await clickSel('[data-kind-pick="apt"] [data-kind="gui"]');
+  // Default 'vlc' is already installed in the repo (apps/vlc/) — the
+  // server rejects a reinstall, so VERIFY_APT_PACKAGE picks a fresh
+  // package for a real end-to-end run, e.g. x11-apps.
+  const pkg = process.env.VERIFY_APT_PACKAGE || 'vlc';
+  await typeSel('#install-apt-package', pkg);
+  await clickSelChecked('[data-kind-pick="apt"] [data-kind="gui"]', `document.querySelector('[data-kind-pick="apt"] [data-kind="gui"]').classList.contains('active')`, 'kind gui picked');
   console.log('kind gui picked');
   await shot('verify-install-c-apt-form');
-  const job = await goAndPoll('vlc', 'apt', 'gui');
+  const job = await goAndPoll(pkg, 'apt', 'gui');
   if (!job) console.log('C RESULT: FAIL (no job)');
   else if (job.status === 'done' || job.status === 'succeeded') console.log('C RESULT: PASS (job succeeded)');
   else console.log('C RESULT: FAIL (job ' + job.status + ')');

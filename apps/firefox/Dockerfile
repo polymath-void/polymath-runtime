@@ -16,3 +16,11 @@ RUN mkdir -p /home/polymath && chown -R polymath:polymath /home/polymath
 COPY start.sh /usr/local/bin/start-firefox.sh
 RUN chmod +x /usr/local/bin/start-firefox.sh
 USER polymath
+# Default command: run Firefox via its start script (which execs
+# `firefox-esr` — the binary the firefox-esr package ships, verified
+# against the bookworm .deb: /usr/bin/firefox-esr ->
+# ../lib/firefox-esr/firefox-esr). Without a CMD the image carries no
+# default command and a bare `nerdctl run` fails ("executable path not
+# specified") — the same failure the dashboard hit 2026-12-24. prun and
+# desktop-app-run still override this with polymath.yaml run.command.
+CMD ["/usr/local/bin/start-firefox.sh"]

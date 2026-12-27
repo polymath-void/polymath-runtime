@@ -47,6 +47,7 @@ echo "starting polymath-dashboard on :8888 ..."
   --user root \
   --cgroup-parent "$CGROUP_PARENT" \
   -v "$STATE_BASE/containerd/containerd.sock:/run/containerd/containerd.sock" \
+  -v /proc:/host/proc:ro \
   -v "$PROJECT/resources/runtime/bin/nerdctl:/opt/engine/bin/nerdctl:ro" \
   -v "$PROJECT:/opt/polymath-runtime:ro" \
   -v "$DASH_STATE:/app/state" \
@@ -54,6 +55,7 @@ echo "starting polymath-dashboard on :8888 ..."
   -e NERDCTL_BIN=/opt/engine/bin/nerdctl \
   -e NERDCTL_TOML=/opt/polymath-runtime/engine/adapters/laptop/nerdctl.toml \
   -e NERDCTL_NS=moby \
+  -e HOST_PROC=/host/proc \
   -e PATH_PREFIX_MAP="$PROJECT=/opt/polymath-runtime" \
   -e PORT=8888 \
   "$IMAGE"

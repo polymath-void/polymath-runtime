@@ -39,6 +39,11 @@
   let tmOpen = false;
   let ctxFor = null; // app id the context menu targets
   let longPressTimer = null;
+  // Apps mid-launch: launchApp() adds the id here, the job callback /
+  // catch removes it. renderTaskbar() applies .starting from this set,
+  // so the 10 s poll re-render (which rebuilds the task entries) can
+  // neither wipe the pulse mid-launch nor replay it after it ends.
+  const startingApps = new Set();
 
   function getTheme() {
     // Deep-link: ?theme=win11 (or linux) opens with that theme, and it
@@ -212,7 +217,7 @@
     const entries = appsCache.map((a) => {
       const w = windowForApp(a.id);
       const minimized = w && w.iconic;
-      const cls = 'desktop-task-entry' + (a.running ? ' active' : '') + (minimized ? ' minimized' : '');
+      const cls = 'desktop-task-entry' + (a.running ? ' active' : '') + (minimized ? ' minimized' : '') + (startingApps.has(a.id) ? ' starting' : '');
       const state = !a.image_built ? (a.image_reason || 'Image not built yet.')
         : minimized ? 'minimized' : a.running ? 'Running — click to focus' : 'Click to launch';
       return '<button type="button" class="' + cls + '" data-task-app="' + esc(a.id) + '" title="' + esc(a.name) + ' — ' + esc(state) + '"' +
@@ -391,15 +396,23 @@
   async function launchApp(id) {
     const app = appsCache.find((a) => a.id === id);
     setStatus('Launching ' + (app ? app.name : id) + '…');
+    // Launch pulse (desktop.css .starting): show it the moment the
+    // launch starts, and drop it on every exit path — already running,
+    // job done, job failed, or the POST itself failing.
+    startingApps.add(id);
+    renderTaskbar();
     try {
       const d = await api('/api/desktop/apps/' + encodeURIComponent(id) + '/launch', { method: 'POST' });
       if (d.already_running) {
+        startingApps.delete(id);
+        renderTaskbar();
         setStatus((app ? app.name : id) + ' is already running.');
         focusApp(id);
         return;
       }
       const job = d.job;
       PM.pollJob(job.id, async (j) => {
+        startingApps.delete(id);
         if (j.status === 'done') {
           setStatus((app ? app.name : id) + ' started — its window appears on the screen above.');
           await refresh();
@@ -411,6 +424,8 @@
         }
       });
     } catch (e) {
+      startingApps.delete(id);
+      renderTaskbar();
       setStatus('Launch failed: ' + e.message + (e.detail ? ' — ' + e.detail : ''), true);
     }
   }

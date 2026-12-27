@@ -108,6 +108,7 @@ case "$MODE" in
       --cap-add SYS_ADMIN \
       -v /run/containerd:/run/containerd \
       -v /run/buildkit:/run/buildkit \
+      -v /proc:/host/proc:ro \
       -v "$PROJECT/resources/runtime:/opt/engine:ro" \
       -v "$PROJECT:/opt/polymath-runtime:ro" \
       -v "$PROJECT/dashboard/state:/app/state" \
@@ -121,6 +122,7 @@ case "$MODE" in
       -e NERDCTL_BIN=/opt/engine/bin/nerdctl \
       -e NERDCTL_TOML=$PROJECT/engine/adapters/sandbox-vm/nerdctl.toml \
       -e PRUN_BIN=/usr/local/bin/prun \
+      -e HOST_PROC=/host/proc \
       -e HTTP_PROXY="${HTTP_PROXY:-}" \
       -e HTTPS_PROXY="${HTTPS_PROXY:-}" \
       -e http_proxy="${http_proxy:-}" \
@@ -128,6 +130,7 @@ case "$MODE" in
       -e NO_PROXY="${NO_PROXY:-}" \
       -e no_proxy="${no_proxy:-}" \
       -e PORT=8888 \
+      -e XPRA_IPC_MODE=shared \
       polymath/dashboard:1
     ;;
   *)

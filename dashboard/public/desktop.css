@@ -580,10 +580,11 @@ body.desktop-fullscreen #view-desktop .desktop-exit { display: inline-flex; alig
    - Dashboard-side minimize is NOT display:none in this codebase —
      it is the .minimized class (opacity .55) on the taskbar entry,
      Tier 2 only. That dim now fades via the entry's transition.
-   - There is NO .starting class in desktop.js, so the launch pulse
-     below (.starting) is defined but inert until JS adds the class —
-     see the exact JS change in the report. Until then, launch
-     feedback is the status toast sliding in + the screen fade-in.
+   - The launch pulse below (.starting) is wired up: desktop.js
+     launchApp() adds the app id to the startingApps set (and
+     renderTaskbar applies .starting from it), removing it when the
+     launch job finishes or fails — so launch feedback is the
+     pulsing task entry + the status toast + the screen fade-in.
    - The taskbar re-renders (innerHTML) on every 10 s poll, so NO
      creation keyframe animation is put on task entries / desktop
      icons / menu tiles — it would replay every 10 s. Only hover /
@@ -624,14 +625,13 @@ body.desktop-fullscreen #view-desktop .desktop-exit { display: inline-flex; alig
 #view-desktop .desktop-ctxmenu { animation: d-panel-in .16s ease-out; }
 
 /* ---- App-launch feedback: taskbar pulse while an app starts ----
-   INERT until JS adds the class (no .starting exists today). The
-   intended hook: desktop.js launchApp() adds .starting to the
-   task entry on launch and removes it on job done/fail (see the
-   report for the exact 3-line change). Until then this rule matches
-   nothing and changes nothing. Pulse = opacity + a small lift only.
-   NOTE: the poll re-creates task entries every 10 s, so a .starting
-   animation must be REMOVED by JS when the launch finishes — if it
-   stayed, the poll would replay the pulse forever. */
+   Wired up: desktop.js launchApp() adds the app id to the
+   startingApps set and renderTaskbar() applies .starting from it,
+   removing it when the launch job finishes or fails. Pulse = opacity
+   + a small lift only. The set (not a one-off DOM class) is what
+   survives the 10 s poll re-render of the task entries: the poll
+   re-applies .starting from the set while the launch is in flight,
+   and once the id is deleted the pulse is gone for good. */
 @keyframes d-starting-pulse {
   0%, 100% { opacity: 1; transform: translateY(0); }
   50% { opacity: .55; transform: translateY(-3px); }
