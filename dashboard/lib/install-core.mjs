@@ -144,7 +144,14 @@ export async function assertBaseImageBuilt(image) {
 // bookworm base (the design's "container-exec-style one-shot job"
 // option), with the proxy env passed through so apt can fetch.
 export function probeArgv(script, args, mounts) {
-  const a = ['run', '--rm', '--network', 'host'];
+  const a = ['run', '--rm', '--network', 'host', '--user', 'root'];
+  // The probe runs apt-get update + apt-cache, which need root to write
+  // /var/lib/apt/lists. The base-bookworm image defaults to USER polymath
+  // (uid 1000) — without --user root the probe fails "Could not open lock
+  // file /var/lib/apt/lists/lock - Permission denied" (laptop, 2026-12-27).
+  // The VM's base-bookworm runs as root already (older build), so this
+  // changes nothing there. The probe is a throwaway container; app
+  // containers still run as polymath.
   // Laptop rootless containerd: nerdctl defaults the cgroup parent to
   // "moby" (/sys/fs/cgroup/moby), which rootless containerd cannot create
   // — probe containers fail "create /sys/fs/cgroup/moby: Permission
