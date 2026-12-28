@@ -31,6 +31,7 @@
 //   lib/routes-jobs.mjs    jobs, global settings, engine restart/prune/log
 //   lib/routes-desktop.mjs desktop apps/windows/settings + launcher
 //   lib/routes-install.mjs self-service install + /api/installs/*
+//   lib/routes-liquid.mjs  LiquidRuntime /api/liquid/* control plane
 // The split is mechanical (blocks moved verbatim, imports computed);
 // behaviour is unchanged — see tests/dashboard.test.mjs.
 
@@ -43,6 +44,7 @@ import { routeOps } from './lib/routes-ops.mjs';
 import { routeJobs } from './lib/routes-jobs.mjs';
 import { routeDesktop } from './lib/routes-desktop.mjs';
 import { routeInstall } from './lib/routes-install.mjs';
+import { routeLiquid } from './lib/routes-liquid.mjs';
 import { registerMultiStepRunner } from './lib/jobs.mjs';
 import { runMultiStepJob } from './lib/install-remove.mjs';
 import { startAnalyticsSampler } from './lib/analytics.mjs';
@@ -99,6 +101,8 @@ async function handle(req, res) {
     await routeDesktop(req, res, method, p, u);
     if (res.headersSent) return;
     await routeInstall(req, res, method, p, u);
+    if (res.headersSent) return;
+    await routeLiquid(req, res, method, p, u);
     if (res.headersSent) return;
 
     return errJson(res, 404, 'not found');

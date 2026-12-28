@@ -157,7 +157,7 @@ export function dumpYaml(obj, indent = 0) {
 // ---------------------------------------------------------------------------
 export const TOP_KEYS = new Set(['version', 'project', 'runtime', 'install', 'build', 'run', 'ports', 'services', 'sandbox', 'health', 'env_file']);
 export const LANGUAGES = new Set(['node', 'rust', 'python', 'go', 'jdk']);
-export const NETWORKS = new Set(['none', 'internal-only', 'full']);
+export const NETWORKS = new Set(['none', 'internal-only', 'full', 'host']);
 export function isInt(v) { return typeof v === 'number' && Number.isInteger(v); }
 export function validatePolymathYaml(cfg) {
   const errs = [];
