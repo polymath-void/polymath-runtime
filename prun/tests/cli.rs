@@ -108,7 +108,7 @@ fn config_set_invalid_network_is_exit_3_and_writes_nothing() {
         .assert()
         .failure()
         .code(3)
-        .stderr(predicate::str::contains("must be none, internal-only or full"));
+        .stderr(predicate::str::contains("must be none, internal-only, full or host"));
     let after = std::fs::read_to_string(dir.path().join("polymath.yaml")).unwrap();
     assert_eq!(before, after, "an invalid set must write nothing");
 }

@@ -1,0 +1,18 @@
+version: 1
+project: fb-cli
+# fb-cli — Facebook Page CLI (Thought Station Page) as a container app.
+# Build: `prun build --app` builds polymath/apps/fb-cli:1.
+# Run: `fb-cli --help` (CLI; no display needed).
+runtime:
+  language: rust
+  image: polymath/apps/fb-cli:1
+run:
+  command: "fb-cli --help"
+sandbox:
+  memory_mb: 512
+  cpu: 1.0
+  pids: 256
+  network: internal-only
+  readonly_rootfs: false
+  cap_drop: ["NET_RAW", "MKNOD"]
+  restart: "no"

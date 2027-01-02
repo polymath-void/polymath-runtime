@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --locked --jobs 2
+      - name: Clippy (deny warnings)
+        run: cargo clippy --locked --jobs 2 -- -D warnings
+      - name: Tests
+        run: cargo test --locked --jobs 2

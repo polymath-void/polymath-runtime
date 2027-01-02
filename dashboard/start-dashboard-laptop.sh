@@ -40,22 +40,38 @@ mkdir -p "$DASH_STATE"
 # Stop an old dashboard container, if any (idempotent start).
 "$NERDCTL" rm -f polymath-dashboard >/dev/null 2>&1 || true
 
+# Prefer user-installed ~/bin/prun when present (newer local build), fallback /usr/bin/prun.
+HOST_PRUN="$HOME/bin/prun"
+[ -x "$HOST_PRUN" ] || HOST_PRUN="/usr/bin/prun"
+
 echo "starting polymath-dashboard on :8888 ..."
 "$NERDCTL" run -d --name polymath-dashboard \
   --restart=unless-stopped \
   --network host \
   --user root \
   --cgroup-parent "$CGROUP_PARENT" \
-  -v "$STATE_BASE/containerd/containerd.sock:/run/containerd/containerd.sock" \
-  -v /proc:/host/proc:ro \
+  --cap-add SYS_ADMIN \
+  --cgroupns=host \
+  -v "$STATE_BASE/containerd:/run/containerd" \
+  -v "$STATE_BASE/containerd:$STATE_BASE/containerd" \
+  -v "/sys/fs/cgroup$CGROUP_PARENT:/sys/fs/cgroup$CGROUP_PARENT" \
+  -v "$HOME/.local/share/nerdctl:$HOME/.local/share/nerdctl" \
+  -v "$PROJECT:$PROJECT" \
+  -v "$STATE_BASE/buildkit:/run/buildkit" \
   -v "$PROJECT/resources/runtime/bin/nerdctl:/opt/engine/bin/nerdctl:ro" \
-  -v "$PROJECT:/opt/polymath-runtime:ro" \
+  -v /proc:/host/proc:ro \
+  -v "$HOST_PRUN:/usr/local/bin/prun:ro" \
+  -v "$PROJECT:/opt/polymath-runtime" \
+  -v /media/polymath/USRDATA:/media/polymath/USRDATA \
   -v "$DASH_STATE:/app/state" \
   -e POLYMATH_HOME=/opt/polymath-runtime \
-  -e NERDCTL_BIN=/opt/engine/bin/nerdctl \
-  -e NERDCTL_TOML=/opt/polymath-runtime/engine/adapters/laptop/nerdctl.toml \
-  -e NERDCTL_NS=moby \
+  -e NERDCTL_BIN="$PROJECT/resources/runtime/bin/nerdctl" \
   -e HOST_PROC=/host/proc \
+  -e PRUN_BIN=/usr/local/bin/prun \
+  -e NERDCTL_TOML="$PROJECT/engine/adapters/laptop/nerdctl.toml" \
+  -e NERDCTL_NS=moby \
+  -e CGROUP_PARENT="$CGROUP_PARENT" \
+  -e POLYMATH_ENGINE_DIR="$PROJECT/resources/runtime" \
   -e PATH_PREFIX_MAP="$PROJECT=/opt/polymath-runtime" \
   -e PORT=8888 \
   "$IMAGE"

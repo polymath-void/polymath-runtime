@@ -220,7 +220,7 @@ export async function analyticsSample() {
     }
     // One stats call per running container (multi-name hangs on this VM).
     // Skipped while the backoff window is active (see above).
-    const skipNerdctlStats = Date.now() < analyticsStatsSkipUntil;
+    const skipNerdctlStats = process.env.POLYMATH_ENABLE_NERDCTL_STATS !== "1";
     let usableRows = 0;
     const cSamples = {};
     for (const c of running) {

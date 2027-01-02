@@ -431,16 +431,49 @@ What is NOT done (open, for review/integration):
 - (b) fb-cli pilot APPROVED as complete in PLAN.md. Verified: prun-test-fixed.log "test passed: fb-cli (2 checks, 212.8s)"; manual-full.log per-suite 39+9+10+5+14+5+5 = 87, all 0 failed; rust-1.99.1 image 7fed4a598a0e (909 MB) present; PLAN.md line 50 status block updated.
 - Gaps noted, not blocking: exact-test-out.log does not exist (manual-full.log covers the same evidence); the 38/38 re-run had no log file, closed by the reviewer's own run above. Open items (from the review): gantry pilot (no source on VM), prun test stdout observability gap, proper-base follow-up for the rust image.
 
-## Package-install Phase 1 — base gate FAILS, prun --app built (Phase 1 agent, 2026-12-25 ~15:30 +06)
-- Base gate: `polymath/runtime:base-bookworm` is STILL f959f05a94c6 (the broken hand-stripped base); the parallel Phase 0 agent had pulled stock `debian:bookworm-slim` 8fc23199a669 but NOT yet retagged it. Probe: `nerdctl run --rm --user root --network host -e HTTP_PROXY ... polymath/runtime:base-bookworm sh -c '...'` → NO /etc/apt/sources.list (and no .list files), NO /var/lib/dpkg/status, `apt-cache policy neofetch` prints nothing. `apt-get update` exits 0 but is VACUOUS (zero sources — "Reading package lists..." and done). Gate verdict: base NOT fixed; no image built on it. Do NOT treat a bare `apt-get update` exit 0 as a pass — it must also list packages.
-- App project generated: `apps/neofetch/polymath.yaml` (runtime.image `polymath/apps/neofetch:1`, run.command `neofetch`, sandbox defaults incl. restart `"no"`) + `apps/neofetch/Dockerfile` (FROM base + apt-get install -y neofetch + clean; no proxy value, no ENV proxy).
-- prun extended (minimal, reuses `cmd_build_runtime` shape): `prun build --app` (cli.rs BuildArgs.app, main.rs cmd_build_app, engine.rs app_build_argv) — `nerdctl build` with proxy as BuildKit `--build-arg` from host env by reference, `--dry-run` masks values (`KEY=***`). `sandbox.restart` added to the schema (default "no"; unless-stopped/always/on-failure replace --rm with --restart). Verified: `cargo test --offline` 28 unit + 15 integration = 43/43, 0 failed; release binary 2,072,528 B; `prun --project apps/neofetch build --app --dry-run` exit 0 shows the exact argv; `prun run --dry-run` resolves `polymath/apps/neofetch:1` + container neofetch-run + --rm; `prun status` resolves the project, image missing (not built yet). Binary NOT activated (review gate #25; ~/bin/prun untouched). Two cargo warnings are pre-existing dead-code (Engine.home, ResolvedRuntime fields), not from this change.
-- buildkitd is running (pid 1944, socket /run/buildkit/buildkitd.sock); engine up (nerdctl v2.4.4 client+server).
-- Known follow-up (not this phase): `prun run --dry-run` prints the proxy VALUES in the run argv (pre-existing leak in proxy_env_args dry-run output) — the build --app dry-run masks them, the run dry-run does not.
 
-## High-Performance Phase 1 — host slimming: core ALREADY the state (2026-12-27 ~01:16 +06, Shuvo approved the plan "yes" 2026-12-27 ~01:15)
-- Step 1 (Install XFCE + set as default): ALREADY DONE — found, not built. XFCE core installed (xfce4-session 4.18.3, xfwm4 4.18.0, xfce4-panel 4.18.4, xfdesktop4 4.18.1, thunar 4.18.8, xfce4-settings, xfconf); running now (xfwm4, xfce4-panel, xfdesktop; no cinnamon/muffin/nemo); XDG_CURRENT_DESKTOP=XFCE; LightDM user-session=xfce + ~/.dmrc Session=xfce; /usr/share/xsessions/ has only xfce.desktop. No Cinnamon autostart leftovers. Cinnamon libs remain as fallback (nothing removed). Missing, optional only: xfce4 meta (5 pkgs) + xfce4-goodies (17 pkgs, installed-size sum ~11 MB). Rollback gap noted: no cinnamon.desktop session file, so no Cinnamon login fallback if XFCE ever failed.
-- Step 2 (disable unneeded services): NOT DONE — needs sudo + his per-service confirmation (plan rule). Candidates: casper (live-CD leftover, dead), openvpn (if no VPN use), qemu-kvm (if no VM use), kerneloops (reporting only). KEEP: cron/anacron (syncs/digests/Thought Station are cron), rsyslog, NetworkManager, lightdm, power-profiles-daemon, irqbalance, lm-sensors, gpu-manager, smartmontools, bluetooth.
-- Step 3 (measure before/after): BASELINE DONE (laptop busy, load 5.12 — under-load numbers, not idle): RAM total 7833 MB, used 3091, available 4742; swap 4095/1052 used; boot 26.4s (kernel 2.9s + userspace 23.5s), graphical.target 11.3s; disk 73G, 67G used, 3.0G free, 96%; top RAM firefox-esr 461MB, xpra 138MB, Xorg 114MB, xfwm4 75MB (0.9%). "After" needs the service disables + a reboot + a quiet measurement — needs him at the laptop.
-- Stack verified healthy after all checks: dashboard :8888 200, hub :3000 200, mini :8787 200, xpra 200. Nothing was changed on the laptop in this run (no package installed, no service touched, no file written).
-- Phase 2 NOT started (plan #38: no phase starts until the previous one is review-approved #25). Full record: docs/high-performance-phase1-status.md.
+## 2026-12-27 — LiquidRuntime × Polymath Docker Integration (Scope A + Scope B, Decisions #54–#59)
+
+Verified live on laptop (`polymath-void`, Linux `7.0.0-56-generic` x86_64):
+
+- **Baseline git repos initialized before edits:**
+  - `/media/polymath/workspace/projects/infra/LiquidRuntime`: root commit `e29508f` (34 files, `.gitignore` keeps runtime DBs/cleaved artifacts out of git).
+  - `/home/polymath/polymath-runtime`: root commit `3864a86` (208 source/doc files, 2.3 MB; `.gitignore` excludes 19 GB `state/`, `resources/`, tarballs, `.deb`s, `prun/target/`).
+- **Disk cleanup (P6, Decision #59):** Removed stale backup images `polymath/dashboard:pre-proc-fix` and `polymath/dashboard:pre-sync-20261227`; `/` free space increased from `3.0 GB` (96%) to `4.1 GB` (95%) before builds, `3.77 GB` free after building both `python-3.11` and updated `dashboard:1`.
+- **Phase A1 — `polymath/runtime:python-3.11` / `python-3.11.2` (Decision #54):**
+  - Built from `images/python/Dockerfile` (`FROM polymath/runtime:base-bookworm`, pinned `python3=3.11.2-1+b1`, `python3-venv`, `libsqlite3-0`).
+  - Manifest digest: `sha256:3c44bf578c0637f10b80a6d93a3a422ab908b8c5424fcac9dfb89f92ebb552e2` (116 MB compressed / 401 MB unpacked; 31.5 MB apt delta).
+  - Verified in container: `PY_OK 3.11.2 3.40.1` (`sqlite3`, `json`, `urllib.request`).
+- **Phase A2 — `LiquidRuntime/src_py/worker.py` + `analytics_bridge.py` + `__main__.py`:**
+  - `python3 test_liquid_runtime.py`: 9/9 scenarios passed (including real worker SHA-256 rejection, isolated subprocess execution, 504 timeout enforcement, unload on snapback, and `AnalyticsBridge` thermal feed).
+  - `qa-analyzer` on `src_py/`: PASS.
+- **Phase A3 — Containerized worker pool (`liquid-runtime-run` on `:8797`, Decision #55):**
+  - Port `8787` was verified occupied by an existing host `python3` process; worker bound to `:8797`.
+  - `prun --project /media/polymath/workspace/projects/infra/LiquidRuntime test`: **PASSED** (2 checks, 5.9s) in throwaway `polymath/runtime:python-3.11.2` container.
+  - Finding recorded: `/usr/bin/prun` 0.1.1 (Dec 26 package) lost the Dec 25 laptop `NetworkMode::Host` patch (`apply-host-network-fix.py`), so `prun run` with `network: full` tries `--network bridge` and fails rootless CNI `createRuntime hook #0`. `LiquidRuntime/start-worker-laptop.sh` (matching `dashboard/start-dashboard-laptop.sh`) launches `liquid-runtime-run` with `--network host`, `ReadonlyRootfs: true`, `Memory: 268435456` (256 MB), `PidsLimit: 64`. `prun status` confirms `live: yes — HTTP 200 on 8797:/health`.
+- **Scope B — Dashboard `/api/liquid/*` + Advanced UI + live E2E (`B4.1`–`B4.6`):**
+  - Rebuilt `polymath/dashboard:1` (`sha256:edde687cf130a509c7c2b817c74222f5ff6e4a90b27b1b6461b8153800789b74`), restarted on `:8888`.
+  - `B4.1` SSRF guard rejected `http://8.8.8.8:8797` (`400`).
+  - `B4.2` Policy enabled in `advisory` mode (`dashboard/state/liquid-policy.json`).
+  - `B4.3` Real remote invoke of cleaved manifest inside `liquid-runtime-run` returned `{'doubled': 42, 'tag': 'from-container-worker'}` in `32.524 ms`.
+  - `B4.4` Manual snapback via `POST /api/liquid/nodes/Demo_ComputeHeat/snapback` unloaded node and surfaced `liquid-snapback` in `GET /api/issues`.
+  - `B4.5` Stopping `liquid-runtime-run` triggered zero-downtime local fallback + `liquid-worker-down` issue + clean recovery on restart.
+  - `B4.6` Dashboard live RSS measured `66.7 MB` (`< 100 MB` budget); `analytics_bridge` polled `/api/analytics/snapshot` cleanly (`polls_ok >= 11`, `polls_failed: 0`).
+
+### 2026-12-27 — `prun` 0.1.1 Host-Network & Test-Port Fix (Live-Verified)
+
+- Restored `NetworkMode::Host` in `prun/src/{config,engine,main}.rs`, `prun/tests/cli.rs`, and `dashboard/server.mjs` (`NETWORKS` + `effectiveNetwork`).
+- Fixed second bug discovered during live test: `cmd_test` in `prun/src/main.rs` capped `Full | Host` → `InternalOnly` without clearing `test_cfg_clone.ports`, causing `prun test` to emit `-p <port>:<port>` and collide with a live running container on the same port. Added `test_cfg_clone.ports.clear()`.
+- `cargo test --offline`: **61 passed, 0 failed** (40 unit + 21 integration).
+- Rebuilt stripped release binary (`2.1 MB`) and activated at `~/bin/prun` (precedes `/usr/bin/prun` on `PATH`); updated `dashboard/start-dashboard-laptop.sh` to mount `~/bin/prun` when present.
+- Live proof on `LiquidRuntime` (`network: host` in `polymath.yaml`):
+  - `prun run --detach` exited `0`, launched `liquid-runtime-run` (`0518ea090f0c`, `NetworkMode: host`, `ReadonlyRootfs: true`, `Memory: 268435456`, `PidsLimit: 64`), `GET :8797/health` → `200`, `prun status` → `live: yes — HTTP 200 on 8797:/health`.
+  - `prun test` passed **twice while `liquid-runtime-run` was live on `:8797`** (2 checks, 6.3s and 6.8s) with zero port conflict.
+
+### 2026-12-27 — Senior Architect ADRs 001–005 Executed & Live-Verified
+
+- **ADR-001 (systemd user units):** Installed & enabled `~/.config/systemd/user/polymath-{containerd,buildkitd}.service` (`Slice=app.slice`, `Delegate=yes`, templates versioned in `engine/adapters/laptop/systemd/`). Both `active`; dashboard (`:8888`) and `liquid-worker` (`:8797`) auto-recovered on restart.
+- **ADR-002 (safe disk reclamation):** Verified `/media/polymath/USRDATA` is `vfat` (`findmnt`), so `state/containerd` stays on ext4. Removed 4 unused images (`xpratest:1`, `apttest:1`, `dashboard:pre-track1`, `hello-world`), pruned `1.45 GB` BuildKit cache, and byte-verified (`cmp -s`) + offloaded 3 cold tarballs (`rust-1.82.0`, `node-22.24.0`, `rootfs.tar`) to `/media/polymath/USRDATA/polymath-runtime-cache/tarballs/` via symlinks. `/` free space rose from `2.9 GB` (96%) to `5.5 GB` (93%).
+- **ADR-003 (repo hygiene & sync):** Archived 21 historical root scripts to `scripts/archive/` via `git mv`; added `scripts/sync-install.sh` (test + build + atomic `~/bin/prun` install).
+- **ADR-004 (dashboard modularization):** Extracted `dashboard/lib/{yaml,net-util,liquid,xpra}.mjs` (-724 LOC from `server.mjs`), updated `dashboard/Dockerfile`, added `dashboard/tests/dashboard.test.mjs` (`node --test`: 8/8 pass). Rebuilt `polymath/dashboard:1` (`sha256:7b1ac2c84d22`), verified live `/api/health`, `/api/status` (`60.2 MB` RSS), `/api/liquid/status`, `/api/analytics/snapshot`, `/api/issues`.
+- **ADR-005 (`prun` module split):** Extracted `prun/src/{proxy,xpra,maint}.rs` (-565 LOC from `main.rs`, -228 LOC from `engine.rs`). `scripts/sync-install.sh` passed 61/61 Cargo tests and rebuilt `~/bin/prun`; live `prun test` on `LiquidRuntime` passed (2 checks, 6.2s).

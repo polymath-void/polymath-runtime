@@ -433,11 +433,77 @@
 <label>Log level <select id="sys-loglevel">${['info', 'debug', 'error'].map((l) => `<option value="${l}" ${l === (g.log_level || 'info') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
 <p class="note">Applies on dashboard restart.</p>
 <button id="sys-save-loglevel" class="primary">Save log level</button>
-<p id="sys-result-loglevel" class="result"></p>`;
+<p id="sys-result-loglevel" class="result"></p>
+<h3>LiquidRuntime offload (opt-in, decision #56)</h3>
+<p class="note">Warm pooled worker container for hot AST offload. Manual-control-first: stays off/advisory unless explicitly opted in.</p>
+<div id="sys-liquid-panel"><p class="note">Loading LiquidRuntime status…</p></div>`;
 
     const saveGlobal = async (patch) => api('/api/global', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch),
     });
+    const loadLiquidPanel = async () => {
+      const box = $('#sys-liquid-panel');
+      if (!box) return;
+      try {
+        const d = await api('/api/liquid/status');
+        const pol = d.policy || {};
+        const nodes = (d.status && Array.isArray(d.status.nodes)) ? d.status.nodes : [];
+        const loaded = (d.status && Array.isArray(d.status.loaded_nodes)) ? d.status.loaded_nodes : [];
+        const badge = d.worker_reachable
+          ? `<span class="ok">Worker UP</span> (${loaded.length} loaded, uptime ${esc(d.health && d.health.uptime_s != null ? d.health.uptime_s + 's' : '—')})`
+          : `<span class="bad">Worker unreachable</span> (${esc(d.error || 'stopped')})`;
+        const rowsHtml = nodes.length
+          ? `<table><thead><tr><th>Node</th><th>Heat</th><th>Drift</th><th>State</th><th>Action</th></tr></thead><tbody>` +
+            nodes.map((n) => `<tr><td>${esc(n.name)}</td><td>${esc(n.heat_index)}</td><td>${esc(n.drift)}</td><td>${n.is_remote ? 'remote' : 'local'}</td><td>` +
+              (n.is_remote
+                ? `<button data-liq-snap="${esc(n.name)}">Snapback</button>`
+                : `<button data-liq-cleave="${esc(n.name)}">Cleave</button>`) +
+              `</td></tr>`).join('') + `</tbody></table>`
+          : `<p class="note">No tracked AST nodes in worker DB yet.</p>`;
+        box.innerHTML = `<p>${badge}</p>
+<div class="form-grid">
+<label>Enabled <input id="liq-enabled" type="checkbox" ${pol.enabled ? 'checked' : ''}></label>
+<label>Mode <select id="liq-mode">${['off', 'advisory', 'auto'].map((m) => `<option value="${m}" ${m === (pol.mode || 'advisory') ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
+<label>Worker URL <input id="liq-url" type="text" value="${esc(pol.worker_url || 'http://127.0.0.1:8797')}"></label>
+<label>Hot threshold (ms) <input id="liq-hot" type="number" min="1" step="50" value="${esc(pol.hot_threshold_ms ?? 500)}"></label>
+<label>Drift threshold <input id="liq-drift" type="number" min="1" step="100" value="${esc(pol.drift_threshold ?? 1000)}"></label>
+</div>
+<div class="row"><button id="liq-save" class="primary">Save liquid policy</button><button id="liq-refresh">Refresh</button></div>
+<p id="liq-result" class="result"></p>
+${rowsHtml}`;
+        $('#liq-save').addEventListener('click', () => busySave($('#liq-save'), $('#liq-result'), async () => {
+          await api('/api/liquid/policy', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              enabled: $('#liq-enabled').checked,
+              mode: $('#liq-mode').value,
+              worker_url: $('#liq-url').value.trim(),
+              hot_threshold_ms: Number($('#liq-hot').value),
+              drift_threshold: Number($('#liq-drift').value),
+            }),
+          });
+          await loadLiquidPanel();
+        }, 'Liquid policy saved.'));
+        $('#liq-refresh').addEventListener('click', () => loadLiquidPanel());
+        $$('#sys-liquid-panel [data-liq-cleave]').forEach((b) => b.addEventListener('click', async () => {
+          const id = b.dataset.liqCleave;
+          try {
+            await api('/api/liquid/nodes/' + encodeURIComponent(id) + '/cleave', { method: 'POST' });
+            await loadLiquidPanel();
+          } catch (e) { resultLine($('#liq-result'), false, 'Cleave failed: ' + e.message); }
+        }));
+        $$('#sys-liquid-panel [data-liq-snap]').forEach((b) => b.addEventListener('click', async () => {
+          const id = b.dataset.liqSnap;
+          try {
+            await api('/api/liquid/nodes/' + encodeURIComponent(id) + '/snapback', { method: 'POST' });
+            await loadLiquidPanel();
+          } catch (e) { resultLine($('#liq-result'), false, 'Snapback failed: ' + e.message); }
+        }));
+      } catch (e) {
+        box.innerHTML = `<p class="result bad">Could not load LiquidRuntime status: ${esc(e.message)}</p>`;
+      }
+    };
+    loadLiquidPanel();
     $('#sys-save-sandbox').addEventListener('click', () => busySave($('#sys-save-sandbox'), $('#sys-result-sandbox'), async () => {
       const disk = $('#sys-disk').value === '' ? null : Number($('#sys-disk').value);
       await saveGlobal({ sandbox_defaults: {

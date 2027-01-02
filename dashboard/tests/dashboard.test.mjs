@@ -7,8 +7,7 @@ import fs from 'node:fs/promises';
 
 import { parseYaml, dumpYaml, validatePolymathYaml } from '../lib/yaml.mjs';
 import { setNested, configFields, parseEnvKeys } from '../lib/projects.mjs';
-import { isAllowedRemote, parsePercent, parseSizeToBytes, parseStatsTable, classifyNerdctl } from '../lib/util.mjs';
-import { maskSecrets } from '../lib/jobs.mjs';
+import { isAllowedRemote, maskSecrets, parsePercent, parseSizeToBytes, parseStatsTable, classifyNerdctl } from '../lib/net-util.mjs';
 import { isAllowedLiquidWorkerUrl, createLiquidControl } from '../lib/liquid.mjs';
 import { xpraTargetPath } from '../lib/xpra.mjs';
 import { parseXpraInfo } from '../lib/desktop.mjs';

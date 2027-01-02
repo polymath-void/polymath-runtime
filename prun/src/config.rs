@@ -86,6 +86,8 @@ pub enum NetworkMode {
     InternalOnly,
     #[serde(rename = "full")]
     Full,
+    #[serde(rename = "host")]
+    Host,
 }
 
 impl NetworkMode {
@@ -94,6 +96,7 @@ impl NetworkMode {
             NetworkMode::None => "none",
             NetworkMode::InternalOnly => "internal-only",
             NetworkMode::Full => "full",
+            NetworkMode::Host => "host",
         }
     }
 }
@@ -114,7 +117,10 @@ fn default_cap_drop() -> Vec<String> {
     vec!["NET_RAW".to_string(), "MKNOD".to_string()]
 }
 fn default_network() -> NetworkMode {
-    NetworkMode::InternalOnly
+    // Revised decision #18 / #31: default is host on the laptop so
+    // dependency installs and HTTP services work without RootlessKit/CNI.
+    // A project opts into isolation with explicit `network: none`.
+    NetworkMode::Host
 }
 fn default_restart() -> String {
     "no".to_string()
@@ -667,9 +673,10 @@ pub fn config_set(cfg: &mut PolymathConfig, key: &str, value: &str) -> Result<()
                 "none" => NetworkMode::None,
                 "internal-only" => NetworkMode::InternalOnly,
                 "full" => NetworkMode::Full,
+                "host" => NetworkMode::Host,
                 _ => {
                     return Err(ExitError::config(format!(
-                        "sandbox.network must be none, internal-only or full, got {:?}",
+                        "sandbox.network must be none, internal-only, full or host, got {:?}",
                         value
                     )))
                 }
@@ -829,7 +836,7 @@ ports:
         cfg.validate().unwrap();
         assert_eq!(cfg.sandbox.memory_mb, 512);
         assert_eq!(cfg.sandbox.cpu, 1.0);
-        assert_eq!(cfg.sandbox.network, NetworkMode::InternalOnly);
+        assert_eq!(cfg.sandbox.network, NetworkMode::Host);
         assert_eq!(cfg.sandbox.readonly_rootfs, true);
         assert_eq!(cfg.sandbox.cap_drop, vec!["NET_RAW", "MKNOD"]);
         assert_eq!(cfg.ports[0].host_port(), 3000);
@@ -848,7 +855,7 @@ ports:
         let err = config_set(&mut cfg, "sandbox.network", "wide-open").unwrap_err();
         assert_eq!(err.code, 3);
         // Nothing was written into the struct.
-        assert_eq!(cfg.sandbox.network, NetworkMode::InternalOnly);
+        assert_eq!(cfg.sandbox.network, NetworkMode::Host);
     }
 
     #[test]

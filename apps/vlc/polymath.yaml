@@ -5,9 +5,9 @@ project: vlc
 runtime:
   # Schema requires a language; the image pin IS the resolution.
   language: node
-  image: polymath/apps/vlc:1
+  image: polymath/apps/vlc:3
 run:
-  command: "polymath-app-run run /usr/bin/vlc --started-from-file"
+  command: "/usr/bin/vlc --started-from-file"
 sandbox:
   memory_mb: 512
   cpu: 1.0

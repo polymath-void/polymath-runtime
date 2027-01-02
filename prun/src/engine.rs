@@ -166,7 +166,7 @@ impl Engine {
         cmd
     }
 
-    fn base_args(&self) -> Vec<String> {
+    pub(crate) fn base_args(&self) -> Vec<String> {
         vec![
             "--namespace".to_string(),
             self.namespace.clone(),
@@ -536,36 +536,15 @@ pub fn find_home() -> Option<PathBuf> {
     None
 }
 
-/// The shared Xpra display server (linux-package-design §5b, step 3;
-/// xpra-builtin-design §4): one service container, display :100,
-/// HTML5 client on 127.0.0.1:10000 (bound inside start-xpra.sh),
-/// socket volume shared with every GUI app. The run shape matches
-/// the live laptop container (verified 2026-12-26 by inspect:
-/// NetworkMode host, RestartPolicy unless-stopped, User polymath —
-/// the image default, so NO --user flag here — volume
-/// polymath-xpra-sockets mounted at /tmp/.X11-unix).
-pub const XPRA_IMAGE: &str = "polymath/runtime:xpra-1";
-pub const XPRA_CONTAINER: &str = "polymath-xpra";
-pub const XPRA_SOCKET_VOLUME: &str = "polymath-xpra-sockets";
-pub const XPRA_HTTP_PORT: u16 = 10000;
-
-/// Full `nerdctl run` argv (after the base --namespace args) for the
-/// shared Xpra display server. Pure — unit-tested, no process spawned.
-pub fn xpra_run_argv(engine: &Engine) -> Vec<String> {
-    let mut args = engine.base_args();
-    args.push("run".to_string());
-    args.push("-d".to_string());
-    args.push("--name".to_string());
-    args.push(XPRA_CONTAINER.to_string());
-    args.push("--restart".to_string());
-    args.push("unless-stopped".to_string());
-    args.push("--network".to_string());
-    args.push("host".to_string());
-    args.push("-v".to_string());
-    args.push(format!("{}:/tmp/.X11-unix", XPRA_SOCKET_VOLUME));
-    args.push(XPRA_IMAGE.to_string());
-    args
-}
+// Re-export extracted proxy helpers used across crate + tests (ADR-005).
+pub use crate::proxy::{
+    egress_proxy_add_host, mask_credential_urls, mask_proxy_values, proxy_build_args,
+    proxy_env_args, PROXY_ENV_KEYS,
+};
+#[cfg(test)]
+pub use crate::proxy::{egress_proxy_add_host_with, proxy_build_args_with};
+#[cfg(test)]
+pub use crate::xpra::xpra_run_argv;
 
 // ---------------------------------------------------------------------------
 // nerdctl argv construction (pure — unit-tested, no process spawned)
@@ -620,6 +599,7 @@ pub fn network_flags(cfg: &PolymathConfig, adapter: &str, internal_net: &str) ->
             }
         }
         NetworkMode::Full => vec!["--network".to_string(), "bridge".to_string()],
+        NetworkMode::Host => vec!["--network".to_string(), "host".to_string()],
     }
 }
 
@@ -628,6 +608,9 @@ pub fn network_flags(cfg: &PolymathConfig, adapter: &str, internal_net: &str) ->
 /// adapter (bridge) publish with -p.
 pub fn port_flags(cfg: &PolymathConfig, adapter: &str) -> Vec<String> {
     if adapter != "laptop" {
+        return vec![];
+    }
+    if cfg.sandbox.network == NetworkMode::Host {
         return vec![];
     }
     let mut flags = vec![];
@@ -718,119 +701,11 @@ pub fn mount_flags(m: &Mounts) -> Vec<String> {
 /// runtime proxy credential; they stay inside the user's own
 /// containers and are never printed. Only vars actually set on the
 /// host are passed.
-pub fn proxy_env_args() -> Vec<String> {
-    let mut args = Vec::new();
-    for key in [
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "NO_PROXY",
-        "http_proxy",
-        "https_proxy",
-        "no_proxy",
-        "ALL_PROXY",
-        "all_proxy",
-    ] {
-        if let Ok(value) = std::env::var(key) {
-            args.push("--env".to_string());
-            args.push(format!("{}={}", key, value));
-        }
-    }
-    args
-}
-
-/// The egress proxy's hostname as used in the proxy env vars.
-const EGRESS_PROXY_HOST: &str = "hatch-egress-proxy";
-
-/// `--add-host` value pinning the egress proxy hostname to its live
-/// gateway address for a build, derived from the host's /etc/hosts.
-/// Why: BuildKit exec containers do NOT inherit the host's /etc/hosts,
-/// so `hatch-egress-proxy` inside a build resolves via DNS — and the
-/// DNS A record is a rotating 198.18.x.x address that is unreachable
-/// from this VM (verified 2026-12-25: dig returns 198.18.208.85,
-/// curl to it times out; apt in the build failed "Connection failed
-/// [IP: 198.18.200.225 3128]"). The host's /etc/hosts maps the name
-/// to the live veth gateway (198.19.0.1, a static render constant),
-/// which answers 200 for curl and node alike. Pinning the same
-/// mapping with --add-host makes the build resolve the proxy the
-/// same way the host does. IPv4 is preferred: the IPv6 gateway
-/// endpoint answered 407 to a node client while accepting curl.
-/// Returns None when /etc/hosts has no such mapping (e.g. laptop),
-/// in which case the build falls back to plain DNS.
-pub fn egress_proxy_add_host_with(hosts_content: &str) -> Option<String> {
-    for line in hosts_content.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let mut parts = line.split_whitespace();
-        let ip = match parts.next() {
-            Some(ip) => ip,
-            None => continue,
-        };
-        if parts.any(|name| name == EGRESS_PROXY_HOST) && ip.contains('.') {
-            return Some(format!("{}:{}", EGRESS_PROXY_HOST, ip));
-        }
-    }
-    None
-}
-
-pub fn egress_proxy_add_host() -> Option<String> {
-    let content = std::fs::read_to_string("/etc/hosts").ok()?;
-    egress_proxy_add_host_with(&content)
-}
-
-/// Proxy build args for `nerdctl build`, taken from the host
-/// environment by reference. BuildKit's predefined proxy args
-/// (http_proxy/https_proxy/no_proxy, either case) are passed into
-/// RUN steps of the build, so apt inside the build can fetch through
-/// the VM's egress proxy. The values may carry the runtime proxy
-/// credential: they are passed as process argv to nerdctl only —
-/// never written to a file, never baked into the image (the app
-/// Dockerfile sets no proxy ENV), and masked in --dry-run output
-/// (see mask_proxy_values). Only vars actually set on the host are
-/// passed.
-pub const PROXY_ENV_KEYS: [&str; 8] = [
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-    "ALL_PROXY",
-    "all_proxy",
-];
-
-/// `--build-arg KEY=value` pairs for the proxy vars the getter
-/// returns. The getter form keeps this unit-testable without
-/// mutating the process environment (tests run in parallel).
-pub fn proxy_build_args_with<F: Fn(&str) -> Option<String>>(get: F) -> Vec<String> {
-    let mut args = Vec::new();
-    for key in PROXY_ENV_KEYS {
-        if let Some(value) = get(key) {
-            args.push("--build-arg".to_string());
-            args.push(format!("{}={}", key, value));
-        }
-    }
-    args
-}
-
-pub fn proxy_build_args() -> Vec<String> {
-    proxy_build_args_with(|k| std::env::var(k).ok())
-}
+// Proxy env/build-arg helpers live in crate::proxy (ADR-005).
 
 /// Full `nerdctl build` argv (after the base --namespace args) for
 /// an app image: the project's own Dockerfile, the project dir as
 /// build context, tagged from runtime.image in polymath.yaml.
-/// Mirrors cmd_build_runtime's shape, minus the toolchain pins
-/// (app images install from apt; they build no toolchain).
-/// On the VM adapter the build's RUN steps use host networking:
-/// BuildKit's default isolated network cannot reach the egress
-/// proxy (verified 2026-12-25: apt-get update in a RUN step failed
-/// "Connection failed" to the proxy IP, while a --network host
-/// probe container fetched 9427 kB through the same proxy).
-/// buildkitd is started with --allow-insecure-entitlement
-/// network.host, so the daemon permits it. The laptop adapter
-/// keeps BuildKit's default network.
 pub fn app_build_argv(
     engine: &Engine,
     tag: &str,
@@ -858,95 +733,7 @@ pub fn app_build_argv(
     args
 }
 
-/// Mask proxy values in an argv for display (--dry-run): any
-/// `--build-arg KEY=value` whose key is a proxy var, and any bare
-/// `KEY=value` proxy arg, becomes `KEY=***`. The proxy value may
-/// carry the runtime credential and must never be printed.
-///
-/// Proxy values reach an argv in three shapes, and all three are
-/// masked here:
-/// - `--build-arg KEY=value` / `--env KEY=value` (two-arg flags)
-///   and the joined forms `--build-arg=KEY=value`, `--env=KEY=value`;
-/// - a bare credential URL as its own arg
-///   (`http://user:pass@host:3128`), which has no `KEY=` to key on;
-/// - a credential URL embedded in a non-proxy `KEY=value` pair
-///   (e.g. `DATABASE_URL=postgres://user:pass@host/db`), where only
-///   the userinfo between `://` and `@` is replaced with `***`.
-/// A bare value after `-e`/`--env` with no `=` and no credential
-/// URL is a var-name passthrough (`--env FOO`), not a secret, and
-/// is left alone. Non-proxy args pass through byte-identical.
-pub fn mask_proxy_values(args: &[String]) -> Vec<String> {
-    let mut out = Vec::with_capacity(args.len());
-    let mut after_flag = false;
-    for arg in args {
-        if after_flag {
-            after_flag = false;
-            out.push(mask_proxy_assignment(arg));
-            continue;
-        }
-        match arg.as_str() {
-            "--build-arg" | "--env" | "-e" => {
-                after_flag = true;
-                out.push(arg.clone());
-                continue;
-            }
-            _ => out.push(mask_proxy_assignment(arg)),
-        }
-    }
-    out
-}
-
-/// Scrub `scheme://user:pass@host` userinfo in free text: the
-/// credential between `://` and the next `@` becomes `***`, the
-/// rest of the URL is untouched. Text with no credential URL is
-/// returned unchanged.
-pub fn mask_credential_urls(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(scheme_end) = rest.find("://") {
-        let after_scheme = &rest[scheme_end + 3..];
-        // The userinfo ends at the first `@` before any `/`, `?`,
-        // `#` or whitespace; anything else means no credentials.
-        let mut at = None;
-        for (i, c) in after_scheme.char_indices() {
-            if c == '@' {
-                at = Some(i);
-                break;
-            }
-            if c == '/' || c == '?' || c == '#' || c.is_whitespace() {
-                break;
-            }
-        }
-        match at {
-            Some(i) if i > 0 => {
-                out.push_str(&rest[..scheme_end + 3]);
-                out.push_str("***@");
-                rest = &after_scheme[i + 1..];
-            }
-            _ => {
-                out.push_str(&rest[..scheme_end + 3]);
-                rest = after_scheme;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-fn mask_proxy_assignment(arg: &str) -> String {
-    // Joined flag forms: --env=KEY=value / --build-arg=KEY=value.
-    for prefix in ["--env=", "--build-arg=", "-e="] {
-        if let Some(rest) = arg.strip_prefix(prefix) {
-            return format!("{}{}", prefix, mask_proxy_assignment(rest));
-        }
-    }
-    if let Some((key, _)) = arg.split_once('=') {
-        if PROXY_ENV_KEYS.contains(&key) {
-            return format!("{}=***", key);
-        }
-    }
-    mask_credential_urls(arg)
-}
+// mask_proxy_values + mask_credential_urls live in crate::proxy (ADR-005).
 
 /// Build the full `nerdctl run` argv (after the base --namespace args)
 /// for one container invocation. `shell_chain` is the `sh -c` command
@@ -1072,6 +859,7 @@ pub fn service_argv(
     engine: &Engine,
     project_name: &str,
     service: &crate::config::Service,
+    network: crate::config::NetworkMode,
 ) -> Vec<String> {
     let mut args = engine.base_args();
     args.push("run".to_string());
@@ -1088,8 +876,24 @@ pub fn service_argv(
         args.push("--network".to_string());
         args.push("host".to_string());
     } else {
-        args.push("--network".to_string());
-        args.push(format!("polymath-{}-internal", project_name));
+        match network {
+            NetworkMode::Host => {
+                args.push("--network".to_string());
+                args.push("host".to_string());
+            }
+            NetworkMode::None => {
+                args.push("--network".to_string());
+                args.push("none".to_string());
+            }
+            NetworkMode::InternalOnly => {
+                args.push("--network".to_string());
+                args.push(format!("polymath-{}-internal", project_name));
+            }
+            NetworkMode::Full => {
+                args.push("--network".to_string());
+                args.push("bridge".to_string());
+            }
+        }
     }
     args.extend(proxy_env_args());
     for vol in &service.volumes {
@@ -1180,9 +984,11 @@ mod tests {
 
     #[test]
     fn internal_only_without_services_is_host_on_vm_none_on_laptop() {
-        let flags = network_flags(&test_cfg(), "sandbox-vm", "polymath-hub-internal");
+        let mut cfg = test_cfg();
+        cfg.sandbox.network = NetworkMode::InternalOnly;
+        let flags = network_flags(&cfg, "sandbox-vm", "polymath-hub-internal");
         assert_eq!(flags, vec!["--network".to_string(), "host".to_string()]);
-        let flags = network_flags(&test_cfg(), "laptop", "polymath-hub-internal");
+        let flags = network_flags(&cfg, "laptop", "polymath-hub-internal");
         assert_eq!(flags, vec!["--network".to_string(), "none".to_string()]);
     }
 
@@ -1196,6 +1002,7 @@ mod tests {
             NetworkMode::None,
             NetworkMode::InternalOnly,
             NetworkMode::Full,
+            NetworkMode::Host,
         ] {
             cfg.sandbox.network = mode;
             let flags = network_flags(&cfg, "sandbox-vm", "polymath-hub-internal");
@@ -1227,6 +1034,48 @@ mod tests {
         assert_eq!(flags, vec!["--network".to_string(), "host".to_string()]);
         let flags = network_flags(&cfg, "laptop", "x");
         assert_eq!(flags, vec!["--network".to_string(), "bridge".to_string()]);
+    }
+
+    #[test]
+    fn default_network_is_host_on_laptop() {
+        let cfg = test_cfg();
+        assert_eq!(cfg.sandbox.network, NetworkMode::Host);
+        let flags = network_flags(&cfg, "laptop", "x");
+        assert_eq!(flags, vec!["--network".to_string(), "host".to_string()]);
+        assert_eq!(port_flags(&cfg, "laptop"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn host_network_on_laptop_is_host_and_publishes_nothing() {
+        let mut cfg = test_cfg();
+        cfg.sandbox.network = NetworkMode::Host;
+        assert_eq!(
+            network_flags(&cfg, "laptop", "x"),
+            vec!["--network".to_string(), "host".to_string()]
+        );
+        assert_eq!(port_flags(&cfg, "laptop"), Vec::<String>::new());
+        assert_eq!(
+            network_flags(&cfg, "sandbox-vm", "x"),
+            vec!["--network".to_string(), "host".to_string()]
+        );
+    }
+
+    #[test]
+    fn service_argv_uses_project_network_on_laptop() {
+        let mut engine = test_engine();
+        engine.adapter = "laptop".to_string();
+        let service = Service {
+            name: "db".into(),
+            image: "postgres:16".into(),
+            volumes: vec![],
+            env_file: None,
+        };
+        let argv = service_argv(&engine, "hub", &service, NetworkMode::Host);
+        assert!(argv.contains(&"host".to_string()));
+        let argv = service_argv(&engine, "hub", &service, NetworkMode::None);
+        assert!(argv.contains(&"none".to_string()));
+        let argv = service_argv(&engine, "hub", &service, NetworkMode::InternalOnly);
+        assert!(argv.contains(&"polymath-hub-internal".to_string()));
     }
 
     #[test]
@@ -1599,7 +1448,7 @@ mod tests {
             volumes: vec!["hub-db:/var/lib/postgresql/data".to_string()],
             env_file: None,
         };
-        let argv = service_argv(&engine, "hub", &service);
+        let argv = service_argv(&engine, "hub", &service, NetworkMode::InternalOnly);
         assert!(argv.contains(&"--user".to_string()));
         assert!(argv.contains(&"root".to_string()));
         // Network stays adapter-dependent (laptop: internal net).

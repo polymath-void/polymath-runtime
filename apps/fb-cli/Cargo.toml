@@ -1,0 +1,28 @@
+[package]
+name = "fb-cli"
+version = "0.1.0"
+edition = "2021"
+description = "Fast native CLI to manage the Thought Station Facebook Page via the Graph API (token-only auth, no password/login)"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", features = ["rustls-tls-native-roots", "json", "multipart", "system-proxy"], default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+chrono = { version = "0.4", features = ["serde"] }
+# Minimal image features: only what we need to validate upload dims/format.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
+keyring = "3"
+toml = "0.8"
+directories = "6"
+# Local index for discover/analyze/suggest (PLAN §13/§14). Bundled:
+# no sqlite3 dev headers on this VM, only the runtime library.
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[profile.release]
+# Keep release builds small; CI produces the release binary.
+lto = true
+codegen-units = 1

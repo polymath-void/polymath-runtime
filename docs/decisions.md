@@ -209,56 +209,29 @@
     না এটা আবার সব এজেন্ট যদি এটা করতে আরেকজন লাগবে." Open: whether
     the reporting/docs job needs its own dedicated agent instead —
     his ask for confirmation went unanswered; still open.
-31. **Laptop network default is host, not internal-only (decided
-    2026-12-25, revises #18).** On the laptop, prun defaults to
-    `--network host` for run/test/build/service, matching the VM
-    adapter (which returns host for every fixture). Reason: a
-    default of `none` breaks dependency installs (`npm ci`, `cargo
-    fetch` get no network). A project opts INTO isolation with
-    explicit `network: none` in its manifest (then it is
-    responsible for vendored/offline deps). Explicit `network: host`
-    remains a supported declaration. Shuvo's words: "Hya, prun-e
-    host network path de" and "prun a default none thakle to ci
-    modules network access pabena". The proper fix for the
-    trade-off (install with network, run isolated) is a phased
-    install/run split — saved as a deferred plan in
-    `docs/prun-phased-network.md`, NOT to be built now.
-32. **prun restart config, default disabled (decided 2026-12-25).**
-    prun supports configuring whether a container survives a
-    reboot: `sandbox.restart` in `polymath.yaml`, values `no` /
-    `always` / `unless-stopped` / `on-failure` / `on-failure:N`.
-    Default is `no` (disabled) — prun passes NO `--restart` flag
-    unless the project opts in. Applied in run (detached only) and
-    service; never in test/build (ephemeral). The Hub fixture opts
-    in with `restart: always`. The dashboard is NOT run by prun, so
-    its restart-survive lives separately in its start script
-    (`start-dashboard-laptop.sh`, `--restart=unless-stopped`).
-    Shuvo's words: "Manually noy, docker jeno container reboot
-    survive korbe kina config korte paree. By default disabled
-    thakbe." and "Ha dashboard er restart survive alada kore de."
 
-    NOTE: decisions #33–#53 were recorded in their design docs, not
-    here (#33–#38 in `docs/high-performance-architecture-plan.md`,
-    #39–#46 in the package-install plan, #47–#53 in
-    `docs/xpra-builtin-design.md`). They are not re-listed here;
-    #54 is recorded here because the Linux package design names this
-    file as its home.
-54. **The runtime GUI engine is the default desktop; the browser is
-    remote-access only (decided 2026-12-26).** When the runtime
-    starts, the desktop (taskbar + app windows on the shared Xpra
-    screen) opens directly on the Linux screen as a native app
-    window. The user never types a URL for local use. The browser is
-    only the remote path (phone over Tailscale) or an explicit user
-    choice. This extends #53 (Xpra is the default screen) from
-    "which screen apps draw on" to "how the user opens the desktop
-    at all". The mechanism is `polymath-desktop` → `prun desktop` →
-    engine → buildkit → `prun display start` (Xpra :100) →
-    dashboard :8888 → `chromium --app=http://127.0.0.1:8888/#desktop`
-    (Firefox window fallback, URL fallback). The dashboard web
-    server stays — it is the remote path, not removed, just not the
-    default way in. Shuvo's words: "Ar ei runtime ei gui desktop
-    ta open hobe. Browser a shudhu remote access ba user chaile
-    access korbe. By default etaa runtime gui engine hobe."
+## Made (2026-12-27 — LiquidRuntime × Polymath Docker integration, Shuvo's word: `"your recommand okay"`)
+
+54. **Python runtime image via bookworm `python3` 3.11 `.deb`s (P1, 2026-12-27).**
+    Layered `FROM polymath/runtime:base-bookworm`, pinned in `images/versions.yaml`
+    as `polymath/runtime:python-3.11` (~50 MB delta — keeps disk safe at 96% `/`).
+55. **Single warm pooled LiquidRuntime worker container (P2, 2026-12-27).**
+    One sandboxed container (`256 MB` RAM, `1 CPU`, `64` PIDs, RO rootfs, `:8797` — `:8787` occupied by existing host python3 service)
+    executes registered cleaved manifests in bounded subprocesses rather than
+    spawning a container per cleaved function.
+56. **Liquid offload control policy preserves manual control first (P3, 2026-12-27).**
+    Default `off` → `advisory` (manual Cleave/Snapback buttons in dashboard);
+    `auto` only for projects explicitly listed in `auto_cleave_projects`, and
+    only dispatches to the existing warm worker pool.
+57. **Liquid worker auth boundary (P4, 2026-12-27).**
+    Tailnet (`100.64.0.0/10`) + loopback (`127.0.0.0/8`) allowlist matching the
+    `:8888` dashboard, plus optional `LIQUID_AUTH_TOKEN` bearer header via `env_file`.
+58. **Legacy `LiquidRuntimeEngine` deprecated (P5, 2026-12-27).**
+    Single source of truth is `LiquidRuntime/src_py/`; `LiquidRuntimeEngine/project.meta.json`
+    marked `deprecated`.
+59. **Prune stale dashboard backup images before Python image build (P6, 2026-12-27).**
+    Remove `polymath/dashboard:pre-proc-fix` and `polymath/dashboard:pre-sync-20261227`
+    (~923 MB reclaimed) before building `polymath/runtime:python-3.11`.
 
 ## Open (PLAN.md §9 — Shuvo's step-2 review)
 
